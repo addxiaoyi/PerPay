@@ -39,7 +39,7 @@ export function prepareAlipayWebPayment(options: AlipayWebOptions, tradeNo: stri
     if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search) throw new Error("invalid configured Alipay callback URL");
   }
   return options.database.write(sql => {
-    const intent = sql.prepare(`SELECT i.*,o.name,o.created_at,o.status,w.product,b.signing_key_fingerprint FROM epay_alipay_intents i
+    const intent = sql.prepare(`SELECT i.*,o.name,o.param,o.created_at,o.status,w.product,b.signing_key_fingerprint FROM epay_alipay_intents i
       JOIN epay_orders o ON o.trade_no=i.trade_no AND o.merchant_id=i.merchant_id AND o.money_cents=i.amount_cents
       JOIN epay_alipay_orders r ON r.trade_no=i.trade_no JOIN epay_alipay_web_orders w ON w.trade_no=i.trade_no
       JOIN epay_alipay_bindings b ON b.client_id=r.client_id AND b.app_id=i.app_id AND b.seller_id=i.seller_id AND b.platform_public_key=i.platform_public_key
@@ -58,11 +58,15 @@ export function prepareAlipayWebPayment(options: AlipayWebOptions, tradeNo: stri
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("invalid Alipay web amount");
     const token = issueCheckoutToken(options.masterKey, options.database.instanceId(), tradeNo, merchantId, now);
     const timestamp = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ");
+    // TokenRouter opts in through the signed EPay order. Alipay renders the
+    // QR inside the merchant's frame only when these fields are signed too.
+    const inlineQR = intent.product === "pc" && intent.param === "tokenrouter.alipay.inline.v1";
     const params: Record<string, string> = {
       app_id: String(intent.app_id), method: intent.product === "wap" ? "alipay.trade.wap.pay" : "alipay.trade.page.pay", format: "JSON",
       charset: "utf-8", sign_type: "RSA2", timestamp, version: "1.0", notify_url: options.notifyUrl,
       return_url: `${options.returnBase}?token=${encodeURIComponent(token)}`,
       biz_content: JSON.stringify({ out_trade_no: tradeNo, seller_id: String(intent.seller_id), total_amount: `${Math.floor(amount / 100)}.${String(amount % 100).padStart(2, "0")}`,
+        ...(inlineQR ? { qr_pay_mode: "4", qrcode_width: "200" } : {}),
         subject: String(intent.name), product_code: intent.product === "wap" ? "QUICK_WAP_WAY" : "FAST_INSTANT_TRADE_PAY", timeout_express: `${Math.max(1, Math.ceil((Number(intent.created_at) + minutes * 60000 - now) / 60000))}m` }),
     };
     if (options.appCertSn || options.alipayRootCertSn) {
