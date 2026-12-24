@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { merchantRequest, centsText, dateText, MerchantConsoleError, type ConsoleMerchant } from "@/api/merchant-console";
 import { ConsolePagination, ConsoleQuery } from "@/components/merchant-console-state";
 import { Button } from "@/components/ui/button";
@@ -388,21 +389,60 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
     onSettled: async () => { await client.invalidateQueries({ queryKey: ["merchant-console", merchantId] }); },
   });
   function refreshInvoice() { refresh.mutate(); }
-  function readFiles() { files.mutate(); }
+  function readFiles() {
+    // Each click requests a fresh link. The per-call callback is dropped when
+    // the merchant changes or this record leaves the current page.
+    files.mutate(undefined, { onSuccess: url => {
+      const link = document.createElement("a");
+      link.href = url;
+      link.rel = "noopener noreferrer";
+      link.referrerPolicy = "no-referrer";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      files.reset();
+    } });
+  }
+  if (invoice.status === "FAILED" && invoice.errorCode === "invoice_unissued_confirmed") {
+    return <li className="py-3 text-sm text-muted-foreground">
+      <details>
+        <summary className="cursor-pointer break-all py-1">{invoice.title} · ¥ {centsText(invoice.amountCents)} · 第 {invoice.attempt} 次申请（已重试）</summary>
+        <p className="mt-2 break-all">订单 {invoice.tradeNo}</p>
+        <p className="mt-1">{dateText(invoice.createdAt)} · {providerProblems.invoice_unissued_confirmed}</p>
+      </details>
+    </li>;
+  }
+  const issued = invoice.status === "ISSUED" && !!invoice.invoiceNo;
+  const busy = refresh.isPending || files.isPending;
   const problem = invoice.errorCode && (providerProblems[invoice.errorCode] ??
     (canReconcile && /^fapiao_code_\d+$/.test(invoice.errorCode) ? `服务商返回码 ${invoice.errorCode.slice(12)}，请核对原申请。` : null));
   return <li className="space-y-3 py-5">
-    <div className="flex flex-wrap justify-between gap-3"><div className="min-w-0"><p className="break-all font-medium">{invoice.title}</p><p className="mt-1 break-all text-xs text-muted-foreground">订单 {invoice.tradeNo}</p><p className="mt-1 text-xs text-muted-foreground">{dateText(invoice.createdAt)}</p></div><div className="text-right"><p className="font-semibold tabular-nums">¥ {centsText(invoice.amountCents)}</p><p className="mt-1 text-sm">{needsReview(invoice) ? "待人工核对" : statuses[invoice.status] ?? "待核实"}</p></div></div>
-    {invoice.invoiceNo && <p className="break-all text-xs text-muted-foreground">发票号码 {invoice.invoiceNo}</p>}
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="break-all font-medium">{invoice.title}</p>
+        <p className="mt-1 break-all text-xs text-muted-foreground">订单 {invoice.tradeNo}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{dateText(invoice.createdAt)}</p>
+      </div>
+      <div className="shrink-0 text-right">
+        <p className="font-semibold tabular-nums">¥ {centsText(invoice.amountCents)}</p>
+        {issued ? <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          <CheckCircle2 className="size-3.5" aria-hidden />已开票
+        </span> : <p className="mt-1 text-sm">{needsReview(invoice) ? "待人工核对" : statuses[invoice.status] ?? "待核实"}</p>}
+      </div>
+    </div>
+    {invoice.invoiceNo && <p className="break-all text-sm">发票号码 <span className="select-all font-mono">{invoice.invoiceNo}</span></p>}
     {problem && <p role="status" className="text-sm leading-6 text-muted-foreground">{problem}</p>}
-    <p className="text-xs text-muted-foreground">第 {invoice.attempt} / {MAX_INVOICE_ATTEMPTS} 次申请</p>
-    {invoice.status === "FAILED" && invoice.errorCode !== "invoice_unissued_confirmed" && <p className="text-sm leading-6 text-muted-foreground">{invoice.attempt >= MAX_INVOICE_ATTEMPTS
+    {!issued && <p className="text-xs text-muted-foreground">第 {invoice.attempt} / {MAX_INVOICE_ATTEMPTS} 次申请</p>}
+    {invoice.status === "FAILED" && <p className="text-sm leading-6 text-muted-foreground">{invoice.attempt >= MAX_INVOICE_ATTEMPTS
       ? "该订单已达到 5 次申请上限，请联系管理员核查失败原因。"
       : "本次申请已确认失败。若该订单没有更新的申请，可保留原购方类型、抬头、税号和邮箱，使用同一订单号重新提交；税目等开票配置请联系管理员修正。"}</p>}
     <div className="flex flex-wrap gap-3">
-      {canOperate && !["FAILED", "REVERSED"].includes(invoice.status) && <Button variant="outline" onClick={refreshInvoice} disabled={refresh.isPending}>{refresh.isPending ? "正在查询…" : "刷新开票状态"}</Button>}
-      {canOperate && invoice.status === "ISSUED" && <Button variant="outline" onClick={readFiles} disabled={files.isPending}>{files.isPending ? "正在获取…" : "获取发票文件"}</Button>}
-      {invoice.status === "ISSUED" && files.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={files.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">下载电子发票</a>}
+      {canOperate && issued && <Button onClick={readFiles} disabled={busy} aria-busy={files.isPending}>
+        <Download aria-hidden />{files.isPending ? "正在获取发票…" : "下载发票 PDF"}
+      </Button>}
+      {canOperate && !["FAILED", "REVERSED"].includes(invoice.status) && <Button variant="outline" onClick={refreshInvoice} disabled={busy}>
+        <RefreshCw aria-hidden />{refresh.isPending ? "正在查询…" : "刷新开票状态"}
+      </Button>}
     </div>
     {canReconcile && invoice.applicationNo && ["UNKNOWN", "PROCESSING"].includes(invoice.status) && <InvoiceReconciliation key={`${invoice.id}:${invoice.status}`} merchantId={merchantId} invoiceId={invoice.id} applicationNo={invoice.applicationNo} />}
     {canReconcile && canOperate && invoice.status === "UNKNOWN" && invoice.applicationNo && invoice.attempt < MAX_INVOICE_ATTEMPTS &&
