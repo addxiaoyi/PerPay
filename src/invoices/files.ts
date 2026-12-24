@@ -17,11 +17,19 @@ type FileLink = { source: URL; invoiceId: string; expiresAt: number };
 const unavailable = () => new InvoiceError("invoice_file_unavailable", 503, "platform invoice file download is unavailable");
 const expired = () => new InvoiceError("invoice_file_expired", 404, "invoice file link expired; request a new link");
 
+// Shanghai delivers electronic invoices through its signed 8443 export URL.
+export function isShanghaiInvoicePdf(url: URL, expectedNumber?: string): boolean {
+  const numbers = url.searchParams.getAll("Fphm");
+  return url.origin === "https://dppt.shanghai.chinatax.gov.cn:8443" && !url.username && !url.password && !url.hash
+    && url.pathname === "/kpfw/fpjfzz/v1/exportDzfpwjEwm" && url.searchParams.get("Wjgs") === "PDF"
+    && numbers.length === 1 && /^\d{20}$/.test(numbers[0]!) && (!expectedNumber || numbers[0] === expectedNumber);
+}
+
 function fileSource(value: string): URL {
   let url: URL;
   try { url = new URL(value); }
   catch { throw unavailable(); }
-  if (value.length > 4_096 || url.protocol !== "https:" || url.username || url.password || url.port || url.hash
+  if (value.length > 4_096 || url.protocol !== "https:" || url.username || url.password || (url.port && !isShanghaiInvoicePdf(url)) || url.hash
       || !isValidWebhookDnsHostname(url.hostname) || !url.hostname.includes(".")) throw unavailable();
   return url;
 }
@@ -140,6 +148,12 @@ export function createInvoiceFiles(options: { publicOrigin: string; clock?: (() 
       prune(now);
       const link = /^[A-Za-z0-9_-]{43}$/.test(token) ? links.get(token) : undefined;
       if (!link || (invoiceId !== undefined && link.invoiceId !== invoiceId)) throw expired();
+      // The official export accepts browser connections but can refuse datacenter
+      // traffic. Keep the short-lived merchant link and redirect only this endpoint.
+      if (isShanghaiInvoicePdf(link.source)) {
+        return new Response(null, { status: 302, headers: { Location: link.source.href,
+          "Cache-Control": "private, no-store, max-age=0", "Referrer-Policy": "no-referrer" } });
+      }
       if (activeDownloads >= MAX_ACTIVE_DOWNLOADS) throw unavailable();
       activeDownloads += 1;
       try {

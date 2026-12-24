@@ -320,6 +320,12 @@ export function createFaPiaoClient(options: {
         sflzfp: "Y", page, size: 100,
       });
     },
+    async blueReceipt(day: string, number: string, signal?: AbortSignal) {
+      return authenticated(PATHS.salesList, {
+        nsrsbh: credentials.sellerTaxId, qqsj: day, zzsj: day, fplxdm: "82",
+        fphm: number, sflzfp: "Y", page: 1, size: 100,
+      }, signal);
+    },
     async salesCount(from: string, through: string, title?: string, signal?: AbortSignal) {
       return authenticated(PATHS.salesList, {
         nsrsbh: credentials.sellerTaxId, qqsj: from, zzsj: through, fplxdm: "82",

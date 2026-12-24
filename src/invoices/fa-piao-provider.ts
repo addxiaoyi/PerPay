@@ -1,6 +1,7 @@
 import { createFaPiaoClient, FaPiaoError, faPiaoFields, providerError, type FaPiaoCredentials, type FaPiaoReply } from "./fa-piao-client.ts";
 import { InvoiceError, type InvoiceIssue, type InvoiceObservation, type InvoiceProfile, type InvoiceProvider } from "./model.ts";
 import { createTaxLogin } from "./tax-login.ts";
+import { isShanghaiInvoicePdf } from "./files.ts";
 
 export interface FaPiaoReceipts {
   load(requestNo: string): string | undefined;
@@ -11,6 +12,12 @@ const invoiceNumber = (value: unknown): value is string => typeof value === "str
 
 // The provider groups sales by the seller's calendar day in China.
 const salesDay = (time: number) => new Date(time + 8 * 60 * 60_000).toISOString().slice(0, 10).replaceAll("-", "");
+
+function matchesBuyer(request: InvoiceIssue, name: unknown, taxId: unknown): boolean {
+  const buyer = request.buyer;
+  if (String(taxId ?? "").trim() !== buyer.taxId) return false;
+  return name === buyer.title || (buyer.type === "INDIVIDUAL" && name === buyer.title + "（个人）");
+}
 
 function emptySales(reply: FaPiaoReply) {
   if (reply.code === 999) return reply.fields.msg === "无指定时间段发票" && reply.fields.total === 0;
@@ -73,13 +80,37 @@ export function createFaPiaoInvoiceProvider(options: {
     const invoice = faPiaoFields(reply.fields.data);
     const amount = invoiceAmounts(request.amountCents, request.profile.taxRateBps);
     const items = Array.isArray(invoice.mxzb) ? invoice.mxzb.map(faPiaoFields) : [];
+    // retMsg can quote the amounts as a proposed reversal. Require all four
+    // amounts to agree in sign and verify the positive sale independently.
+    const reversal = String(invoice.hjje).startsWith("-");
+    const net = decimalCents(amount.net), tax = decimalCents(amount.tax);
+    const lineAmount = (value: unknown) => {
+      const text = String(value);
+      if (!reversal || text === "0" || text === "0.00") return decimalCents(value);
+      if (!text.startsWith("-")) throw new FaPiaoError("invoice_identity_mismatch", "UNKNOWN");
+      return decimalCents(text.slice(1));
+    };
     if (invoice.fphm !== number || invoice.xhdwsbh !== request.profile.sellerTaxId || invoice.xhdwmc !== request.profile.sellerName
-        || invoice.ghdwmc !== request.buyer.title || (invoice.ghdwsbh ?? "") !== request.buyer.taxId
-        || decimalCents(invoice.hjje) + decimalCents(invoice.hjse) !== BigInt(request.amountCents)
+        || !matchesBuyer(request, invoice.ghdwmc, invoice.ghdwsbh)
+        || lineAmount(invoice.hjje) !== net || lineAmount(invoice.hjse) !== tax
         || String(invoice.fplxdm) !== "82" || items.length !== 1 || items[0]!.spbm !== request.profile.taxCode
         || Number(items[0]!.sl) !== request.profile.taxRateBps / 10_000
-        || decimalCents(items[0]!.je) !== decimalCents(amount.net) || decimalCents(items[0]!.se) !== decimalCents(amount.tax))
+        || lineAmount(items[0]!.je) !== net || lineAmount(items[0]!.se) !== tax)
       throw new FaPiaoError("invoice_identity_mismatch", "UNKNOWN");
+    if (reversal) {
+      const day = String(invoice.kprq).slice(0, 10).replaceAll("-", "");
+      if (!/^\d{8}$/.test(day)) throw new FaPiaoError("invalid_invoice_date", "UNKNOWN");
+      const sales = await client.blueReceipt(day, number, signal);
+      if (sales.code !== 200) return { status: "UNKNOWN", errorCode: providerError(sales.code, sales.fields) };
+      const group = faPiaoFields(faPiaoFields(sales.fields.data).kpxx).group;
+      const matches = Array.isArray(group) ? group.map(faPiaoFields).filter(row => row.fphm === number) : [];
+      const sale = matches[0];
+      if (matches.length !== 1 || !sale || sale.fpzt !== "00" || sale.hczt !== "01" || String(sale.fplxdm) !== "82" ||
+          sale.xfkpsh !== request.profile.sellerTaxId || sale.xfkpmc !== request.profile.sellerName ||
+          !matchesBuyer(request, sale.gfkpmc, sale.gfkpsh) || decimalCents(sale.hjje) !== net ||
+          decimalCents(sale.hjse) !== tax || decimalCents(sale.jshj) !== BigInt(request.amountCents))
+        throw new FaPiaoError("invoice_identity_mismatch", "UNKNOWN");
+    }
     return { status: "ISSUED", invoiceNo: number };
   }
   // Check every invoice against the seller's immutable receipts. A different
@@ -136,8 +167,8 @@ export function createFaPiaoInvoiceProvider(options: {
     const number = sales.fphm;
     if (!invoiceNumber(number) || sales.fpqqlsh !== request.applicationNo || sales.fpzt !== "00" ||
         sales.hczt || sales.yfphm || sales.zfrq || String(sales.fplxdm) !== "82" ||
-        sales.xhdwdm !== request.profile.sellerTaxId || sales.ghdwmc !== request.buyer.title ||
-        String(sales.ghdwdm ?? "").trim() !== request.buyer.taxId || decimalCents(sales.jshj) !== BigInt(request.amountCents)) {
+        sales.xhdwdm !== request.profile.sellerTaxId || !matchesBuyer(request, sales.ghdwmc, sales.ghdwdm) ||
+        decimalCents(sales.jshj) !== BigInt(request.amountCents)) {
       return { status: "UNKNOWN", errorCode: "fapiao_sales_manual" };
     }
     const verified = await verify(request, number, signal);
@@ -266,7 +297,7 @@ export function createFaPiaoInvoiceProvider(options: {
       const files = faPiaoFields(reply.fields.data);
       if (typeof files.pdfUrl !== "string") throw new FaPiaoError("invalid_download", "UNKNOWN");
       const url = new URL(files.pdfUrl);
-      if (url.protocol !== "https:" || url.username || url.password || url.hash || url.port || url.hostname === "localhost"
+      if (url.protocol !== "https:" || url.username || url.password || url.hash || (url.port && !isShanghaiInvoicePdf(url, number)) || url.hostname === "localhost"
           || /^\d+(?:\.\d+){3}$/.test(url.hostname) || url.hostname.includes(":")) throw new FaPiaoError("invalid_download", "UNKNOWN");
       return { downloadUrl: url.href };
     },
