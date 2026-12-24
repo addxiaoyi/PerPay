@@ -11,6 +11,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
 import { MerchantFeeInvoices } from "./merchant-fee-invoices";
 import { InvoiceTaxLogin } from "./invoice-tax-login";
+import { TaxQrCode } from "@/components/TaxQrCode";
 
 type InvoiceProviderKind = "wechat" | "platform" | "fa-piao";
 type InvoiceProfile = {
@@ -224,7 +225,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
           {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status !== "PENDING"}>{checkFaceAuth.isPending ? "正在核验…" : "刷新人脸核验状态"}</Button>}
         </div>
         {faceAuth && <div className="flex flex-wrap items-start gap-4">
-          <img src={faceAuth.qrImage} alt="税务 APP 人脸核验二维码" className="size-64 max-w-full rounded-md border bg-white p-2 object-contain" />
+          <TaxQrCode image={faceAuth.qrImage} label="税务 APP 人脸核验二维码" />
           <p role="status" className="text-sm">{faceAuth.status === "PENDING" ? "等待扫码核验" : faceAuth.status === "AUTHORIZED" ? "人脸核验已通过，正在刷新开票授权。" : "二维码已失效，请重新生成。"}</p>
         </div>}
         {startFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(startFaceAuth.error)}</p>}

@@ -6,6 +6,7 @@ import { merchantRequest, MerchantConsoleError } from "@/api/merchant-console";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { TaxQrCode } from "@/components/TaxQrCode";
 import type { TaxInvoiceSession } from "./merchant-tax-invoices";
 
 type LoginMethod = "sms" | "qr";
@@ -210,7 +211,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
       </label>}
       {verification?.qrData && <div className="space-y-2">
         <p className="text-sm">请用税务 APP 扫码并确认登录。</p>
-        <img src={"data:image/png;base64," + verification.qrData} alt="数电平台登录二维码" className="size-60 max-w-full rounded-md border bg-white p-2 object-contain" />
+        <TaxQrCode image={verification.qrData} label="数电平台登录二维码" />
       </div>}
       <div className="flex flex-wrap gap-3">
         <Button type="submit" disabled={!!busy || !!session.taxLogin?.retryAfterMs || (setupRenewal && !remember)}>{busy === "login" ? "正在处理…" : submitLabel}</Button>
