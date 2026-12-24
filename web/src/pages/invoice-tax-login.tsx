@@ -38,11 +38,12 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const autoRenew = session.taxLogin?.autoRenew === true;
+  const setupRenewal = session.canRequest && !!session.taxLogin && !autoRenew;
   const pendingSms = session.taxLogin?.smsPending === true && !restart && !verification;
   const useSaved = verification?.useSaved ?? autoRenew;
   const needsSms = pendingSms || (!!verification && !verification.qrData);
   const showLogin = session.canConfigure && session.providerConfigured && !!session.profile &&
-    (needsLogin || session.taxLogin?.smsPending || !!verification);
+    (setupRenewal || needsLogin || session.taxLogin?.smsPending || !!verification);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -85,7 +86,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
         return;
       case "AUTHORIZED":
         clearLogin();
-        setNotice("已提交登录验证，请核对本页最新的开票授权状态。");
+        setNotice(setupRenewal ? "已加密保存开票员密码。" : "开票授权已核验。");
         return;
       default:
         clearLogin();
@@ -96,6 +97,10 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   function showLoginError(cause: unknown, action: "login" | "disable") {
     const code = cause instanceof MerchantConsoleError ? cause.code : "";
     switch (code) {
+      case "fapiao_code_429":
+        clearLogin();
+        setNotice("数电平台繁忙，正在等待自动核验登录状态。");
+        return;
       case "invoice_login_busy":
         setError("登录请求正在处理。两次发起登录至少间隔 60 秒，请稍后再试。");
         return;
@@ -126,8 +131,8 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
       if (controller.signal.aborted) return;
       const token = current.csrfToken!;
       const newSms = current.taxLogin?.smsPending && !pendingSms && !verification && !restart;
-      const alreadySignedIn = current.canRequest && !verification && !pendingSms;
-      if (current.profile?.version !== session.profile?.version || (action === "login" && (alreadySignedIn || newSms))) {
+      const statusChanged = current.canRequest !== session.canRequest || current.taxLogin?.autoRenew !== session.taxLogin?.autoRenew;
+      if (current.profile?.version !== session.profile?.version || (action === "login" && (statusChanged || newSms))) {
         clearLogin();
         client.setQueryData(sessionKey, current);
         return;
@@ -139,7 +144,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
       } else {
         const code = sms.current?.value.trim();
         const body = pendingSms ? { method: "sms", sms: code } : {
-          method, remember: useSaved || remember,
+          method: setupRenewal ? "renew" : method, remember: useSaved || remember,
           ...(!useSaved && { password: password.current?.value }),
           ...(verification && { challenge: verification.challenge }),
           ...(needsSms && { sms: code }),
@@ -148,6 +153,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
         if (!controller.signal.aborted) {
           if (sms.current) sms.current.value = "";
           acceptReply(reply);
+          if (["SMS_REQUIRED", "QR_REQUIRED", "PENDING"].includes(reply.status)) submitted = false;
         }
       }
     } catch (cause) {
@@ -177,16 +183,16 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   if (!showLogin && !autoRenew && !error) return null;
   const startLabel = method === "qr" ? "获取登录二维码" : "发送短信验证码";
   const confirmLabel = needsSms ? "提交短信验证码" : "已扫码，确认登录";
-  const submitLabel = verification || pendingSms ? confirmLabel : startLabel;
+  const submitLabel = setupRenewal ? "保存并开启自动续登" : verification || pendingSms ? confirmLabel : startLabel;
   return <section className="space-y-4 rounded-md bg-muted/40 p-4">
-    <h3 className="font-medium">数电平台登录</h3>
+    <h3 className="font-medium">{setupRenewal ? "自动续登（可选）" : "数电平台登录"}</h3>
     {showLogin && <form autoComplete="off" onSubmit={login} className="space-y-4">
-      <p className="text-sm text-muted-foreground">{pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
+      <p className="text-sm text-muted-foreground">{setupRenewal ? "当前已获授权。这里的密码将在下次登录失效时使用，保存时不会发送短信。" : pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
       {!pendingSms && <>
         {!useSaved && <label className="block max-w-md space-y-2 text-sm">开票员密码
           <Input ref={password} type="password" autoComplete="off" maxLength={256} required readOnly={!!verification || !!busy} />
         </label>}
-        {!verification && <RadioGroup<LoginMethod> aria-label="登录验证方式" value={method} onValueChange={setMethod} disabled={!!busy} className="flex flex-wrap gap-4 text-sm">
+        {!setupRenewal && !verification && <RadioGroup<LoginMethod> aria-label="登录验证方式" value={method} onValueChange={setMethod} disabled={!!busy} className="flex flex-wrap gap-4 text-sm">
           {(["sms", "qr"] as const).map(value => <label key={value} className="flex cursor-pointer items-center gap-2">
             <Radio.Root value={value} className="flex size-4 items-center justify-center rounded-full border border-input focus-visible:ring-2 focus-visible:ring-ring">
               <Radio.Indicator className="size-2 rounded-full bg-primary" />
@@ -207,7 +213,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
         <img src={"data:image/png;base64," + verification.qrData} alt="数电平台登录二维码" className="size-60 max-w-full rounded-md border bg-white p-2 object-contain" />
       </div>}
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" disabled={!!busy}>{busy === "login" ? "正在验证…" : submitLabel}</Button>
+        <Button type="submit" disabled={!!busy || !!session.taxLogin?.retryAfterMs || (setupRenewal && !remember)}>{busy === "login" ? "正在处理…" : submitLabel}</Button>
         {(verification || pendingSms) && <Button type="button" variant="outline" disabled={!!busy} onClick={restartLogin}>重新发起登录</Button>}
       </div>
     </form>}

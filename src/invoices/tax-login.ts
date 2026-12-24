@@ -8,10 +8,13 @@ const CHALLENGE_MS = 5 * 60_000;
 const RESEND_MS = 60_000;
 const RENEW_CHECK_MS = 15 * 60_000;
 const inputSchema = z.object({
-  method: z.enum(["sms", "qr"]), password: z.string().min(1).max(256).optional(),
+  method: z.enum(["sms", "qr", "renew"]), password: z.string().min(1).max(256).optional(),
   sms: z.string().regex(/^\d{4,8}$/).optional(), challenge: z.string().uuid().optional(),
   remember: z.boolean().default(false),
-}).strict().refine(input => input.method === "sms" ? !input.challenge || Boolean(input.sms) : !input.sms);
+}).strict().refine(input => {
+  if (input.method === "renew") return input.remember && !!input.password && !input.challenge && !input.sms;
+  return input.method === "sms" ? !input.challenge || Boolean(input.sms) : !input.sms;
+});
 
 type Challenge = {
   id: string; merchantId: string; userId: string; method: "sms" | "qr"; expiresAt: number; qrId?: string;
@@ -58,7 +61,7 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
   function state(merchant: Merchant) {
     const saved = store.read();
     const autoRenew = Boolean(saved && bound(saved, merchant));
-    return { autoRenew, smsPending: autoRenew && (saved?.smsUntil ?? 0) > clock() };
+    return { autoRenew, smsPending: autoRenew && (saved?.smsUntil ?? 0) > clock(), retryAfterMs: client.retryAfterMs() };
   }
 
   function disable(merchant: Merchant) {
@@ -88,14 +91,25 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
     } else if (input.sms) {
       if (!current || input.password || current.smsUntil <= clock())
         throw new InvoiceError("invoice_login_expired", 409, "login challenge expired");
-    } else if (clock() < nextStart) {
+    } else if (input.method !== "renew" && clock() < nextStart) {
       throw new InvoiceError("invoice_login_busy", 409, "login recently requested");
     }
     busy = true;
     try {
       const first = !input.challenge && !input.sms;
+      if (client.retryAfterMs()) throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
+      if (input.method === "renew") {
+        const status = await client.loginStatus();
+        if (status.code === 429) throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
+        if (status.code !== 200 || !eligible(access)) throw new InvoiceError("invoice_not_authorized", 409, "seller login required");
+        store.save({ ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
+          password, paused: false, smsUntil: 0 });
+        challenge = undefined;
+        return { status: "AUTHORIZED" };
+      }
       if (first) {
-        const before = await client.checkLogin(undefined, true);
+        const before = await client.loginStatus();
+        if (before.code === 429) throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
         if (before.code === 200) {
           challenge = undefined;
           return { status: await checkAuthorization() ? "AUTHORIZED" : "FAILED" };
@@ -112,6 +126,10 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       const reply = await client.signIn(password, input.method === "qr"
         ? { ewmlx: "10", ...(input.challenge && pending?.qrId ? { ewmid: pending.qrId } : {}) }
         : input.sms ? { sms: input.sms } : {});
+      if (reply.code === 429) {
+        challenge = undefined;
+        throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
+      }
       if (reply.code === 430) {
         challenge = undefined;
         return { status: "FACE_REQUIRED" };
@@ -135,12 +153,14 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       }
       challenge = undefined;
       if (reply.code !== 200 || !eligible(access)) return { status: "FAILED" };
-      // Persist the provider's verified seller authorization before enabling renewal.
+      const remember = input.remember || (current && !input.password);
+      const renewal = { ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
+        password, smsUntil: 0 };
+      // A successful second step returns a login ID. Keep renewal paused until the seller is verified.
+      if (remember && !first && typeof reply.fields.data === "string" && reply.fields.data.length > 0)
+        store.save({ ...renewal, paused: true });
       if (!await checkAuthorization() || !eligible(access)) return { status: "FAILED" };
-      if (input.remember || (current && !input.password)) {
-        store.save({ ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
-          password, paused: false, smsUntil: 0 });
-      }
+      if (remember) store.save({ ...renewal, paused: false });
       return { status: "AUTHORIZED" };
     } catch (error) {
       if (error instanceof InvoiceError && error.code === "fapiao_face_required") return { status: "FACE_REQUIRED" };

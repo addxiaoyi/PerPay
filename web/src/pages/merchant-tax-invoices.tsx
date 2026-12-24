@@ -23,7 +23,7 @@ export type TaxInvoiceSession = {
   platformFeesConfigured?: boolean;
   providerKind?: InvoiceProviderKind;
   authorizationIssue?: string | null;
-  taxLogin?: { autoRenew: boolean; smsPending: boolean };
+  taxLogin?: { autoRenew: boolean; smsPending: boolean; retryAfterMs?: number };
   permanentInvoiceAccess?: boolean;
   subscriptionRequired?: boolean;
   enabled: boolean; providerConfigured: boolean; canConfigure: boolean; canRequest: boolean;
@@ -49,8 +49,9 @@ const providerProblems: Record<string, string> = {
   invoice_reconcile_required: "平台正在核对原开票申请，请联系平台管理员处理；请勿重复申请。",
   invoice_provider_unavailable: "平台开票状态需要核对，请联系平台管理员处理并保留原申请。",
   fapiao_service_expired: "开票服务有效期正在核对，请联系平台管理员处理。",
+  fapiao_code_429: "数电平台限制了查询频率（429）。本页将在限制解除后自动核验，请勿重复提交验证码。",
   fapiao_sms_required: "开票服务正在核对授权状态，请联系平台管理员处理，购方资料无需重复填写。",
-  fapiao_face_required: "开票服务正在核对授权状态，请联系平台管理员处理，购方资料无需重复填写。",
+  fapiao_face_required: "数电平台要求开票员完成人脸核验（430）。请生成下方二维码，用税务 APP 扫码核验。",
   fapiao_authorization_expired: "开票服务授权需要更新，请联系平台管理员处理。",
   fapiao_reconcile_required: "本次开票结果需要核对，请联系平台管理员查询原申请，暂时不要重复申请。",
 };
@@ -107,6 +108,7 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
   const session = useQuery({
     queryKey: ["merchant-console", merchantId, "tax-invoice-session", role],
     queryFn: ({ signal }) => merchantRequest<TaxInvoiceSession>("tax-invoices/session", { merchantId }, signal), retry: false,
+    refetchInterval: query => query.state.data?.taxLogin?.retryAfterMs || false,
   });
   const invoices = useQuery({
     queryKey: ["merchant-console", merchantId, "tax-invoices", page],
@@ -162,29 +164,30 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   });
   const checkFaceAuth = useMutation({
     retry: false, mutationFn: async (rzid: string) => {
-      const access = await invoiceSession(merchantId, "canConfigure");
+      const access = session.csrfToken ? session : await invoiceSession(merchantId, "canConfigure");
       return merchantRequest<{ rzid: string; status: FaceAuthSession["status"] }>("tax-invoices/face-auth/status", { merchantId }, undefined, { token: access.csrfToken!, body: { rzid } });
     },
     onSuccess: reply => {
       setFaceAuth(current => current && current.rzid === reply.rzid ? { ...current, status: reply.status } : current);
       if (reply.status === "AUTHORIZED") void client.invalidateQueries({ queryKey: ["merchant-console", merchantId] });
     },
+    onError: () => { void client.invalidateQueries({ queryKey: ["merchant-console", merchantId, "tax-invoice-session"] }); },
   });
   useEffect(() => {
-    if (!faceAuth || faceAuth.status !== "PENDING") return;
-    const timer = window.setInterval(() => checkFaceAuth.mutate(faceAuth.rzid), 5_000);
-    return () => window.clearInterval(timer);
-  }, [faceAuth?.rzid, faceAuth?.status]);
+    if (!faceAuth || faceAuth.status !== "PENDING" || checkFaceAuth.isPending || checkFaceAuth.isError || session.canRequest) return;
+    const timer = window.setTimeout(() => checkFaceAuth.mutate(faceAuth.rzid), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [faceAuth?.rzid, faceAuth?.status, checkFaceAuth.isPending, checkFaceAuth.isError, session.canRequest]);
   function checkAuthorization() { check.mutate(); }
   function requestAuthorization() { invite.mutate(); }
   function loginSession(signal: AbortSignal) { return invoiceSession(merchantId, "canConfigure", signal); }
-  function beginFaceAuth() { startFaceAuth.mutate(); }
+  function beginFaceAuth() { setFaceAuth(null); checkFaceAuth.reset(); startFaceAuth.mutate(); }
   function refreshFaceAuth() { if (faceAuth) checkFaceAuth.mutate(faceAuth.rzid); }
   const profile = session.profile;
   const platformManaged = session.providerKind === "platform" || session.providerKind === "fa-piao";
   const canAuthorize = role === "admin" || (role === "owner" && !platformManaged);
   const needsLogin = role === "admin" && session.authorizationIssue === "fapiao_sms_required";
-  const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured &&
+  const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured && !session.canRequest && !session.taxLogin?.retryAfterMs &&
     (loginRequiresFace || (!needsLogin && !session.taxLogin?.smsPending));
   return <div className="space-y-4 rounded-lg border p-5">
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
@@ -210,14 +213,14 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
     />}
     {profile && <>
       {canAuthorize && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3">
-        <Button variant="outline" onClick={checkAuthorization} disabled={check.isPending}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
+        <Button variant="outline" onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
         <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
       </div>}
       {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
       {canStartFaceAuth && <div className="space-y-3 rounded-md bg-muted/40 p-4">
         <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
         <div className="flex flex-wrap gap-3">
-          <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
+          <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending || checkFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
           {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status !== "PENDING"}>{checkFaceAuth.isPending ? "正在核验…" : "刷新人脸核验状态"}</Button>}
         </div>
         {faceAuth && <div className="flex flex-wrap items-start gap-4">

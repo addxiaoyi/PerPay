@@ -69,7 +69,7 @@ export function createFaPiaoInvoiceProvider(options: {
     async checkStatus(profile) {
       const identity = { subMchId: profile.subMchId, billingPersonIds: matches(profile) ? [credentials.username] : [] };
       if (!matches(profile)) return { ...identity, authorized: false, reason: "invoice_provider_mismatch" };
-      const login = await client.checkLogin(undefined, true);
+      const login = await client.loginStatus();
       return { ...identity, authorized: login.code === 200, ...(login.code === 200 ? {} : { reason: providerError(login.code, login.fields) }) };
     },
     async startFaceAuth() {

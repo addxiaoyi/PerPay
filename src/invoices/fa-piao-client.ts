@@ -7,6 +7,7 @@ import { parseStrictJson } from "../http/strict-json.ts";
 
 const ORIGIN = "https://api.fa-piao.com";
 const TIMEOUT_MS = 10_000;
+const STATUS_REUSE_MS = 120_000;
 const MAX_REPLY_BYTES = 64 * 1024;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
 const TOKEN_FAILURE_TTL_MS = 60_000;
@@ -28,6 +29,12 @@ export type FaPiaoCredentials = {
   platformFees?: { itemName: string; taxCode: string; taxRateBps: 100 | 300; enabled: boolean; validUntil: number } | undefined;
 };
 export type FaPiaoReply = { code: number; fields: Record<string, unknown> };
+
+function rateLimitDelay(fields: FaPiaoReply["fields"]) {
+  const message = [fields.msg, fields.data].filter(value => typeof value === "string").join(" ");
+  const seconds = message.match(/([0-9]{1,5}) *秒/);
+  return seconds ? (Number(seconds[1]) + 2) * 1000 : STATUS_REUSE_MS;
+}
 export type FaPiaoFaceAuthSession = { rzid: string; source: "swj" | "grsds"; qrData: string };
 export type FaPiaoFaceAuthStatus = { rzid: string; state: "PENDING" | "AUTHORIZED" | "EXPIRED" };
 export class FaPiaoError extends Error {
@@ -211,18 +218,53 @@ export function createFaPiaoClient(options: {
     return reply;
   }
 
+  let lastStatus: { reply: FaPiaoReply; until: number } | undefined;
+  let checking: Promise<FaPiaoReply> | undefined;
+
+  function retryAfterMs() {
+    return lastStatus?.reply.code === 429 ? Math.max(0, lastStatus.until - clock()) : 0;
+  }
+
+  // Session reads share a short-lived result. Issuance always requires live authorization.
+  async function checkLogin(signal?: AbortSignal, fresh = false, reuse = false): Promise<FaPiaoReply> {
+    if (lastStatus && lastStatus.until > clock() && (reuse || lastStatus.reply.code === 429)) return lastStatus.reply;
+    if (checking && !signal) return checking;
+    if (fresh) { tokenFailure = undefined; retryTokenAt = 0; }
+    const request = authenticated(PATHS.login, { nsrsbh: credentials.sellerTaxId }, signal);
+    if (!signal) checking = request;
+    try {
+      const reply = await request;
+      if (checking === request) {
+        const duration = reply.code === 429 ? rateLimitDelay(reply.fields) : STATUS_REUSE_MS;
+        lastStatus = [200, 420, 430, 429].includes(reply.code) ? { reply, until: clock() + duration } : undefined;
+      }
+      return reply;
+    } finally {
+      if (checking === request) checking = undefined;
+    }
+  }
+
+  function resetLoginStatus() {
+    checking = undefined;
+    if (!retryAfterMs()) lastStatus = undefined;
+  }
+
   return {
-    async checkLogin(signal?: AbortSignal, fresh = false) {
-      if (fresh) { tokenFailure = undefined; retryTokenAt = 0; }
-      return authenticated(PATHS.login, { nsrsbh: credentials.sellerTaxId }, signal);
-    },
+    checkLogin,
+    retryAfterMs,
+    loginStatus: () => checkLogin(undefined, true, true),
     async signIn(password: string, verification: { sms?: string; ewmlx?: "10"; ewmid?: string }) {
-      return authenticated(PATHS.signIn, { nsrsbh: credentials.sellerTaxId, password, ...verification });
+      const reply = await authenticated(PATHS.signIn, { nsrsbh: credentials.sellerTaxId, password, ...verification });
+      if (reply.code === 200 || reply.code === 430) resetLoginStatus();
+      if (reply.code === 429) lastStatus = { reply, until: clock() + rateLimitDelay(reply.fields) };
+      return reply;
     },
     async faceAuthImage(signal?: AbortSignal): Promise<FaPiaoFaceAuthSession> {
       const reply = await authenticatedGet(PATHS.faceImage, { nsrsbh: credentials.sellerTaxId, username: credentials.username, type: "1" }, signal);
       if (reply.code !== 200) throw new FaPiaoError(providerError(reply.code, reply.fields), "NOT_SUBMITTED");
-      const data = faPiaoFields(reply.fields.data), rzid = data.rzid, source = data.ewmly, qrData = data.ewm;
+      const data = faPiaoFields(reply.fields.data), rzid = data.rzid, qrData = data.ewm;
+      // The type=1 API may return a tax-app QR payload without an explicit source.
+      const source = data.ewmly ?? (typeof qrData === "string" && qrData.startsWith("qrcode_id=") ? "swj" : undefined);
       if (typeof rzid !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(rzid) || (source !== "swj" && source !== "grsds")
           || typeof qrData !== "string" || qrData.length < 1 || qrData.length > MAX_REPLY_BYTES) throw new FaPiaoError("invalid_face_auth_response", "NOT_SUBMITTED");
       return { rzid, source, qrData };
@@ -231,8 +273,9 @@ export function createFaPiaoClient(options: {
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(rzid)) throw new FaPiaoError("invalid_face_auth_id", "NOT_SUBMITTED");
       const reply = await authenticatedGet(PATHS.faceState, { nsrsbh: credentials.sellerTaxId, username: credentials.username, rzid, type: "1" }, signal);
       if (reply.code !== 200) throw new FaPiaoError(providerError(reply.code, reply.fields), "NOT_SUBMITTED");
-      const state = faPiaoFields(reply.fields.data).slzt;
+      const state = String(faPiaoFields(reply.fields.data).slzt);
       if (state !== "1" && state !== "2" && state !== "3") throw new FaPiaoError("invalid_face_auth_state", "NOT_SUBMITTED");
+      if (state === "2") resetLoginStatus();
       return { rzid, state: state === "1" ? "PENDING" : state === "2" ? "AUTHORIZED" : "EXPIRED" };
     },
     async issueBlue(body: Record<string, unknown>) {
