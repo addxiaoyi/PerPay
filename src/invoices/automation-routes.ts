@@ -8,7 +8,7 @@ import { InvoiceError, invoiceRequestInput, verifiedAuthorization, type InvoiceA
 import { createInvoiceService } from "./service.ts";
 import { BalanceConflict, InsufficientBalance, BalanceUnavailable } from "../epay-compat/live-balance.ts";
 import { purchaseInvoiceSubscription, subscriptionSession, invoiceSubscriptionInput } from "./subscription.ts";
-import { storedProfile } from "./store.ts";
+import { invoiceRow, latestInvoice, publicInvoice, requireInvoiceAccess, storedProfile } from "./store.ts";
 import { createInvoiceFiles } from "./files.ts";
 import { invoiceErrorView, invoiceView } from "./public-view.ts";
 
@@ -142,18 +142,45 @@ export function createInvoiceAutomationRoutes(options: InvoiceAutomationOptions)
       ...purchaseInvoiceSubscription(options.database, access, command.subscription, clock()) } });
   });
 
+  // The signed client pins the initial UUID and request ID. A reviewed retry
+  // has its own ledger row, but the original application still owns delivery.
+  function resolveApplication(access: InvoiceAccess, id: string) {
+    return options.database.read(sql => {
+      requireInvoiceAccess(sql, access);
+      const first = invoiceRow(sql, id, access.epayMerchantId);
+      if (first.kind || first.status !== "FAILED" || first.error_code !== "invoice_unissued_confirmed")
+        return { original: publicInvoice(first), current: publicInvoice(first) };
+      const latest = latestInvoice(sql, first.merchant_id, first.trade_no);
+      if (!latest || latest.application_no !== first.application_no || latest.attempt <= first.attempt ||
+          latest.amount_cents !== first.amount_cents || latest.provider_trade_no !== first.provider_trade_no ||
+          latest.buyer_type !== first.buyer_type || latest.title !== first.title || latest.tax_id !== first.tax_id ||
+          latest.email !== first.email || latest.profile_json !== first.profile_json)
+        throw new InvoiceError("invoice_request_conflict", 409, "reviewed application identity changed");
+      return { original: publicInvoice(first), current: publicInvoice(latest) };
+    });
+  }
+
+  async function applicationStatus(access: InvoiceAccess, id: string, refresh: boolean) {
+    const { original, current } = resolveApplication(access, id);
+    const awaitingReview = current.status === "UNKNOWN" && ["fapiao_sales_empty", "fapiao_sales_manual",
+      "fapiao_sales_denied", "fapiao_no_match"].includes(current.errorCode ?? "");
+    const observed = refresh && !awaitingReview ? await service.refresh(access, current.id) : current;
+    return invoiceView({ ...observed, id: original.id, requestId: original.requestId });
+  }
+
   app.post("/applications", async context => {
     const { access, command } = await authenticate(context.req.raw, createCommand);
-    const invoice = await service.createAndIssue(access, command.application);
-    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: invoiceView(invoice) } }, ["UNKNOWN", "PROCESSING"].includes(invoice.status) ? 202 : 200);
+    const created = await service.createAndIssue(access, command.application);
+    const invoice = await applicationStatus(access, created.id, false);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice } }, ["UNKNOWN", "PROCESSING"].includes(invoice.status) ? 202 : 200);
   });
   app.post("/query", async context => {
     const { access, command } = await authenticate(context.req.raw, queryCommand);
-    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: invoiceView(service.read(access, command.invoiceId)) } });
+    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: await applicationStatus(access, command.invoiceId, false) } });
   });
   app.post("/refresh", async context => {
     const { access, command } = await authenticate(context.req.raw, refreshCommand);
-    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: invoiceView(await service.refresh(access, command.invoiceId)) } });
+    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: await applicationStatus(access, command.invoiceId, true) } });
   });
   app.post("/readiness", async context => {
     const { access } = await authenticate(context.req.raw, readinessCommand);
@@ -175,7 +202,8 @@ export function createInvoiceAutomationRoutes(options: InvoiceAutomationOptions)
   });
   app.post("/files", async context => {
     const { access, command } = await authenticate(context.req.raw, filesCommand);
-    const source = await service.download(access, command.invoiceId);
+    const { current } = resolveApplication(access, command.invoiceId);
+    const source = await service.download(access, current.id);
     const basePath = options.basePath === "/" ? "" : options.basePath ?? "";
     const path = `${basePath}/epay${new URL(context.req.url).pathname}`;
     return context.json({ ok: true, data: { merchantId: access.merchantId, url: files.issue(source, command.invoiceId, path) } });
