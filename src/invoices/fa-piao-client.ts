@@ -314,6 +314,12 @@ export function createFaPiaoClient(options: {
     async creditLine() {
       return authenticated(PATHS.credit, { nsrsbh: credentials.sellerTaxId });
     },
+    async blueSales(from: string, through: string, page: number) {
+      return authenticated(PATHS.salesList, {
+        nsrsbh: credentials.sellerTaxId, qqsj: from, zzsj: through, fplxdm: "82",
+        sflzfp: "Y", page, size: 100,
+      });
+    },
     async salesCount(from: string, through: string, title?: string, signal?: AbortSignal) {
       return authenticated(PATHS.salesList, {
         nsrsbh: credentials.sellerTaxId, qqsj: from, zzsj: through, fplxdm: "82",

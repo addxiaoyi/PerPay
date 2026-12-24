@@ -61,6 +61,12 @@ export function createFaPiaoRuntime(options: {
     ...(options.cipher ? { taxLoginOptions: { store: taxLoginStore(tokenFile, options.cipher), eligible } } : {}),
     receipts: {
       load: requestNo => options.database.read(sql => savedReceipt(sql, requestNo)),
+      belongsToOtherOrder: (request, invoiceNo, cents) => options.database.read(sql => Boolean(sql.prepare(
+        `SELECT 1 FROM epay_tax_invoice_provider_receipts r JOIN epay_tax_invoice_requests q USING(request_no)
+         WHERE r.invoice_no=? AND q.merchant_id=? AND q.trade_no<>? AND q.application_no<>?
+           AND q.amount_cents=? AND q.status IN ('UNKNOWN','PROCESSING','ISSUED')
+           AND (q.invoice_no IS NULL OR q.invoice_no=r.invoice_no)`
+      ).get(invoiceNo, request.merchantId, request.tradeNo, request.applicationNo, cents))),
       save: (requestNo, invoiceNo) => options.database.write(sql => saveReceipt(sql, requestNo, invoiceNo, clock())),
     },
   });

@@ -445,7 +445,7 @@ function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId:
       {review.isPending ? "正在核对…" : "核对未出票记录"}
     </Button>}
     {review.data && <>
-      {review.data.method === "sales_and_credit" && <p role="status">基础版核对结果：申请日至今未查到销项数电普票，已开蓝票 0 张，开票额度充足。请核对销方纳税人性质及本笔交易的开票时点。</p>}
+      {review.data.method === "sales_and_credit" && <p role="status">基础版核对结果：本单未查到已开发票，销项记录与蓝票金额、税额及张数一致，开票额度充足。请核对销方纳税人性质及本笔交易的开票时点。</p>}
       <p>抬头 {review.data.title} · ¥ {centsText(review.data.amountCents)} · {review.data.itemName} · 税率 {review.data.taxRateBps / 100}%</p>
       <label className="block">数电平台核对凭据<Input value={reference} maxLength={240} disabled={retry.isPending}
         onChange={event => { setReference(event.target.value); setConfirmed(false); }} /></label>

@@ -4,6 +4,7 @@ import { createTaxLogin } from "./tax-login.ts";
 
 export interface FaPiaoReceipts {
   load(requestNo: string): string | undefined;
+  belongsToOtherOrder?(request: InvoiceIssue, invoiceNo: string, cents: number): boolean;
   save(requestNo: string, invoiceNo: string): void;
 }
 const invoiceNumber = (value: unknown): value is string => typeof value === "string" && /^\d{20}$/.test(value);
@@ -81,6 +82,38 @@ export function createFaPiaoInvoiceProvider(options: {
       throw new FaPiaoError("invoice_identity_mismatch", "UNKNOWN");
     return { status: "ISSUED", invoiceNo: number };
   }
+  // Check every invoice against the seller's immutable receipts. A different
+  // amount or buyer name alone cannot establish that a sale is unrelated.
+  async function otherBlueSales(request: InvoiceIssue, day: string, through: string) {
+    const numbers = new Set<string>();
+    let net = 0n, tax = 0n, total: number | undefined;
+    const conflict = () => new InvoiceError("invoice_retry_unconfirmed", 409, "unmatched seller invoice");
+    for (let page = 1; ; page++) {
+      const reply = await client.blueSales(day, through, page);
+      if (page === 1 && emptySales(reply)) break;
+      if (reply.code !== 200) throw conflict();
+      const sales = faPiaoFields(reply.fields.data);
+      const rows = faPiaoFields(sales.kpxx).group;
+      const count = Number(reply.fields.total);
+      if (!Number.isSafeInteger(count) || count < 1 || (total !== undefined && count !== total) ||
+          !Array.isArray(rows) || rows.length === 0 || rows.length > 100) throw conflict();
+      total = count;
+      for (const value of rows) {
+        const sale = faPiaoFields(value);
+        const gross = decimalCents(sale.jshj), lineNet = decimalCents(sale.hjje), lineTax = decimalCents(sale.hjse);
+        if (!invoiceNumber(sale.fphm) || numbers.has(sale.fphm) || sale.xfkpsh !== credentials.sellerTaxId ||
+            String(sale.fplxdm) !== "82" || sale.fpzt !== "00" || sale.hczt !== "01" || lineNet + lineTax !== gross ||
+            !options.receipts.belongsToOtherOrder?.(request, sale.fphm, Number(gross))) throw conflict();
+        numbers.add(sale.fphm);
+        net += lineNet;
+        tax += lineTax;
+      }
+      if (numbers.size > count) throw conflict();
+      if (numbers.size === count) break;
+    }
+    return { count: numbers.size, net, tax };
+  }
+
   async function reviewSales(day: string, title: string, signal?: AbortSignal): Promise<InvoiceObservation> {
     const sales = await client.salesCount(day, day, title, signal);
     if (sales.code === 403) return { status: "UNKNOWN", errorCode: "fapiao_sales_denied" };
@@ -125,6 +158,7 @@ export function createFaPiaoInvoiceProvider(options: {
         throw new InvoiceError("invoice_retry_unconfirmed", 409, "invoice receipt or date conflict");
       const day = salesDay(request.createdAt);
       const basic = credentials.plan === "6";
+      let accounted = { count: 0, net: 0n, tax: 0n };
       if (basic) {
         // The basic plan has no per-application lookup. Check the entire seller's
         // sales window, including any late issuance under a normalized buyer name.
@@ -133,8 +167,7 @@ export function createFaPiaoInvoiceProvider(options: {
         const login = await client.loginStatus();
         if (login.code !== 200) throw new InvoiceError("invoice_not_authorized", 409, "seller session unavailable");
         const through = salesDay((options.clock ?? Date.now)());
-        const window = await client.salesCount(day, through);
-        if (!emptySales(window)) throw new InvoiceError("invoice_retry_unconfirmed", 409, "seller sales require review");
+        accounted = await otherBlueSales(request, day, through);
       } else {
         const seller = await client.sellerInfo();
         if (seller.code === 403) throw new InvoiceError("invoice_lookup_denied", 403, "taxpayer lookup unavailable");
@@ -153,7 +186,8 @@ export function createFaPiaoInvoiceProvider(options: {
       const credit = await client.creditLine();
       if (credit.code !== 200) throw new InvoiceError("invoice_provider_unavailable", 503, "credit lookup failed");
       const totals = faPiaoFields(credit.fields.data);
-      if (String(totals.kjlpzs) !== "0" || decimalCents(totals.fphjje) !== 0n || decimalCents(totals.fpejse) !== 0n ||
+      if (String(totals.kjlpzs) !== String(accounted.count) || decimalCents(totals.fphjje) !== accounted.net ||
+          decimalCents(totals.fpejse) !== accounted.tax ||
           decimalCents(totals.sysxed) < BigInt(request.amountCents))
         throw new InvoiceError("invoice_retry_unconfirmed", 409, "blue invoice totals require review");
       return basic ? "sales_and_credit" : "application_and_seller";
