@@ -51,7 +51,7 @@ const providerProblems: Record<string, string> = {
   invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理，购方资料无需重复填写。",
   invoice_reconcile_required: "请联系管理员核对原申请，避免重复开票。",
   invoice_sales_empty: "查询时未找到申请当日该抬头的数电普票。请联系管理员核对原申请，避免重复开票。",
-  fapiao_sales_empty: "当前套餐缺少流水查询权限，按申请日和抬头查询也未发现数电普票。请核对税务平台销项记录和原申请回执。",
+  fapiao_sales_empty: "按申请日和抬头未查到数电普票。请核对销项记录和原申请回执。",
   fapiao_no_match: "按原申请流水未查到发票。请核对销项记录后再决定是否重新申请。",
   invoice_unissued_confirmed: "已核对原申请并沿用原流水发起下一次申请。请查看最新记录。",
   fapiao_sales_manual: "请在税务平台核对原流水、购方和金额，确认原票有效后再回填发票号。",
@@ -74,7 +74,7 @@ function needsReview(invoice: TaxInvoice) {
   return invoice.status === "UNKNOWN" && REVIEW_CODES.has(invoice.errorCode ?? "");
 }
 const errors: Record<string, string> = {
-  invoice_lookup_denied: "服务商尚未开放纳税人信息或销项明细查询，请核实标准版权限。原申请已保留。",
+  invoice_lookup_denied: "无法读取纳税人信息或销项明细，请核对企业授权。原申请已保留。",
   invoice_taxpayer_unconfirmed: "请核对销方企业的数电资格、纳税人性质和税率。",
   invoice_retry_unconfirmed: "原申请未出票的凭据不足，请在数电平台核对开票流水和销项记录。",
   invoice_reconcile_conflict: "核对期间原申请发生了变化，请刷新记录。",
@@ -410,7 +410,8 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
   </li>;
 }
 
-type UnissuedReview = { title: string; amountCents: number; itemName: string; taxRateBps: number };
+type UnissuedReview = { title: string; amountCents: number; itemName: string; taxRateBps: number;
+  method: "sales_and_credit" | "application_and_seller" };
 
 function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId: string; invoiceId: string; applicationNo: string }) {
   const client = useQueryClient();
@@ -442,11 +443,12 @@ function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId:
       {review.isPending ? "正在核对…" : "核对未出票记录"}
     </Button>}
     {review.data && <>
+      {review.data.method === "sales_and_credit" && <p role="status">基础版核对结果：申请日至今未查到销项数电普票，已开蓝票 0 张，开票额度充足。请核对销方纳税人性质及本笔交易的开票时点。</p>}
       <p>抬头 {review.data.title} · ¥ {centsText(review.data.amountCents)} · {review.data.itemName} · 税率 {review.data.taxRateBps / 100}%</p>
       <label className="block">数电平台核对凭据<Input value={reference} maxLength={240} disabled={retry.isPending}
         onChange={event => { setReference(event.target.value); setConfirmed(false); }} /></label>
       <label className="flex items-start gap-2"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={retry.isPending} />
-        已核对数电平台，原申请未出票，交易内容、购方资料和税率准确。
+        已确认原申请未出票，本笔交易可以开票，购方资料、纳税人性质及适用税率准确。
       </label>
       <Button disabled={!confirmed || reference.trim().length < 6 || retry.isPending} onClick={retryOriginal}>
         {retry.isPending ? "正在重新申请…" : "沿用原流水重新申请开票"}

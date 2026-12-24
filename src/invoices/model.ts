@@ -59,7 +59,7 @@ export interface InvoiceProvider {
   issue(request: InvoiceIssue): Promise<InvoiceObservation>;
   query(request: InvoiceIssue, signal?: AbortSignal): Promise<InvoiceObservation>;
   reviewInvoice?(request: InvoiceIssue, invoiceNo: string): Promise<InvoiceObservation>;
-  verifyUnissued?(request: InvoiceIssue): Promise<void>;
+  verifyUnissued?(request: InvoiceIssue): Promise<"sales_and_credit" | "application_and_seller">;
   download(request: InvoiceIssue): Promise<{ downloadUrl: string; expiresAt?: number }>;
   invite(profile: InvoiceProfile): Promise<{ url: string; miniProgramAppId?: string; miniProgramPath?: string }>;
 }

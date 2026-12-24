@@ -107,23 +107,25 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
   async function reviewMissing(access: InvoiceAccess, id: string, applicationNo: string) {
     const row = database.read(sql => retryCandidate(sql, access, id, applicationNo));
     if (!provider.verifyUnissued || !canIssue(access)) throw new InvoiceError("invoice_disabled", 503, "review unavailable");
-    await provider.verifyUnissued(invoiceIssue(row));
-    return database.read(sql => retryCandidate(sql, access, id, applicationNo));
+    const method = await provider.verifyUnissued(invoiceIssue(row));
+    const current = database.read(sql => retryCandidate(sql, access, id, applicationNo));
+    if (current.updated_at !== row.updated_at) throw new InvoiceError("invoice_reconcile_conflict", 409, "application changed during review");
+    return { row: current, method };
   }
 
   async function retryMissing(access: InvoiceAccess, id: string, applicationNo: string, evidenceRef: string) {
-    const row = await reviewMissing(access, id, applicationNo);
+    const { row, method } = await reviewMissing(access, id, applicationNo);
     return reserveAndIssue(access, {
       requestId: `reviewed-${row.invoice_id}`, tradeNo: row.trade_no, buyerType: row.buyer_type,
       title: row.title, taxId: row.tax_id, email: row.email,
-    }, { row, evidenceRef });
+    }, { row, method, evidenceRef });
   }
 
   async function createAndIssue(access: InvoiceAccess, input: unknown) {
     return reserveAndIssue(access, input);
   }
 
-  async function reserveAndIssue(access: InvoiceAccess, input: unknown, review?: { row: InvoiceRow; evidenceRef: string }) {
+  async function reserveAndIssue(access: InvoiceAccess, input: unknown, review?: { row: InvoiceRow; method: string; evidenceRef: string }) {
     const command = invoiceRequestInput.parse(input);
     writeAccess(access);
     if(database.read(sql=>isBalanceTopup(sql,command.tradeNo)))throw new InvoiceError('invoice_topup_not_sale',409,'balance topup principal is not a sales invoice amount');
@@ -202,7 +204,7 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
         recordInvoiceObservationSql(sql, original, { status: "FAILED", errorCode: "invoice_unissued_confirmed" }, requestedAt);
         appendAuditEvent(sql, { occurredAt: requestedAt, actorType: "ADMIN", actorId: access.userId!,
           action: "invoice.unissued_confirmed", outcome: "SUCCESS", subjectType: "tax_invoice", subjectId: original.invoice_id,
-          details: { merchantId: original.merchant_id, evidenceRef: review.evidenceRef, nextInvoiceId: id } });
+          details: { merchantId: original.merchant_id, method: review.method, evidenceRef: review.evidenceRef, nextInvoiceId: id } });
       }
       // Persist uncertainty before the remote call; a timeout or crash must never issue a second tax invoice.
       sql.prepare(`INSERT INTO epay_tax_invoice_requests(invoice_id,request_no,application_no,attempt,request_id,merchant_id,trade_no,amount_cents,payment_type,provider_trade_no,profile_json,
