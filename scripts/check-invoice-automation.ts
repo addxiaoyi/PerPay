@@ -63,7 +63,8 @@ function reportFileIdentity(path: string) {
 function assertReportOutput(options: ReturnType<typeof invoiceAutomationArguments>) {
   if (!options.output) return;
   const output = reportFileIdentity(options.output);
-  const protectedPaths = [options.database, ...["-wal", "-shm", "-journal"].map(suffix => options.database + suffix), options.credentialFile];
+  const protectedPaths = [options.database, ...["-wal", "-shm", "-journal"].map(suffix => options.database + suffix),
+    options.credentialFile, join(dirname(options.database), "fa-piao-token.private.json")];
   for (const path of protectedPaths) {
     const input = reportFileIdentity(path);
     const sameFile = output.inode !== undefined && output.device === input.device && output.inode === input.inode;
@@ -88,7 +89,8 @@ async function inspectInvoiceAutomation(options: ReturnType<typeof invoiceAutoma
     }).success && row.sub_mch_id === credentials.accountId && row.seller_tax_id === credentials.sellerTaxId
       && row.seller_name === credentials.sellerName && row.billing_person_id === credentials.username).length;
   } finally { try { if (sql.isTransaction) sql.exec("ROLLBACK"); } finally { sql.close(); } }
-  const report = await checkInvoiceAutomation({ credentials, eligibleProfiles, remote: options.remote,
+  const report = await checkInvoiceAutomation({ credentials, tokenFile: join(dirname(options.database), "fa-piao-token.private.json"),
+    eligibleProfiles, remote: options.remote,
     issuanceEnabled: env.PERPAY_TAX_INVOICE_ENABLED === "true",
     automaticQueryEnabled: env.PERPAY_TAX_INVOICE_AUTO_SYNC_ENABLED === "true" });
   if (options.output) { assertReportOutput(options); saveReport(options.output, report); }

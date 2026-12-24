@@ -43,12 +43,16 @@ export type InvoiceObservation = {
   reversalFailed?: true | undefined;
 };
 export type InvoiceAuthorization = { authorized: boolean; subMchId: string; billingPersonIds: string[]; reason?: string };
+export type InvoiceFaceAuthSession = { rzid: string; source: "swj" | "grsds"; qrData: string };
+export type InvoiceFaceAuthStatus = { rzid: string; status: "PENDING" | "AUTHORIZED" | "EXPIRED" };
 export interface InvoiceProvider {
   readonly kind?: "wechat" | "fa-piao";
   readonly issuanceEnabled?: boolean;
   readonly platformFees?: { profile: InvoiceProfile; enabled: boolean; validUntil: number };
   authorize(profile: InvoiceProfile): Promise<InvoiceAuthorization>;
   checkStatus?(profile: InvoiceProfile): Promise<InvoiceAuthorization>;
+  startFaceAuth?(): Promise<InvoiceFaceAuthSession>;
+  checkFaceAuth?(rzid: string): Promise<InvoiceFaceAuthStatus>;
   issue(request: InvoiceIssue): Promise<InvoiceObservation>;
   query(request: InvoiceIssue, signal?: AbortSignal): Promise<InvoiceObservation>;
   reviewInvoice?(request: InvoiceIssue, invoiceNo: string): Promise<InvoiceObservation>;

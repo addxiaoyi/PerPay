@@ -1,18 +1,24 @@
 import { Hono } from "hono";
-import { ZodError } from "zod";
+import QRCode from "qrcode";
+import { z, ZodError } from "zod";
 import type { AppDatabase } from "../database/database.ts";
 import { MerchantAccessError } from "../epay-compat/merchant-access.ts";
 import { merchantMutationAuth, type MerchantMutationOptions } from "../epay-compat/merchant-mutation-auth.ts";
 import { readBoundedBody } from "../epay-compat/main-order-auth.ts";
 import { parseStrictJson } from "../http/strict-json.ts";
-import { InvoiceError, type InvoiceProvider } from "./model.ts";
+import { InvoiceError, type InvoiceAccess, type InvoiceProvider } from "./model.ts";
 import { createInvoiceService } from "./service.ts";
 import { createInvoiceReconciliation } from "./reconciliation.ts";
+import { readInvoiceSubscription } from "./subscription.ts";
+import { createInvoiceFiles } from "./files.ts";
+import { invoiceErrorCode, invoiceErrorView, invoiceProfileView, invoiceProviderView, invoiceView } from "./public-view.ts";
 
 export type InvoiceRouteOptions = MerchantMutationOptions & {
   database: Pick<AppDatabase, "read" | "write" | "instanceId">;
   enabled: boolean;
+  globalIssuanceEnabled?: boolean;
   autoSyncEnabled?: boolean;
+  permanentInvoiceMerchantIds?: readonly string[];
   provider?: InvoiceProvider | undefined;
 };
 
@@ -22,19 +28,22 @@ const messages: Record<string, string> = {
   invoice_reconcile_unavailable: "当前开票平台不支持原发票核对。",
   invoice_unconfigured: "平台尚未配置电子发票服务商。",
   invoice_provider_mismatch: "开票主体配置与当前服务商不一致，请联系管理员核对。",
-  invoice_disabled: "该商户尚未启用开票，请先完成税务授权和开票配置。",
-  invoice_not_authorized: "商户未完成数电开票授权，或登记的开票人不可用。",
+  invoice_disabled: "当前商户开票服务尚未启用，请联系平台管理员核对开票资料。",
+  invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理，购方资料无需重复填写。",
   invoice_provider_unavailable: "开票平台暂时无法确认结果，请查询原申请。",
   invoice_profile_conflict: "开票资料已变化，请刷新后重新保存。",
   invoice_request_conflict: "该订单已存在开票申请，请查询原申请。",
   invoice_buyer_conflict: "同一开票申请重试时不能修改购方类型、抬头、税号或邮箱，请恢复原资料。",
   invoice_order_unavailable: "订单尚未确认支付、正在退款或不属于当前商户。",
-  invoice_payment_unsupported: "当前接口仅支持微信支付订单，支付宝订单需要另行接入开票服务。",
+  invoice_payment_unsupported: "当前开票渠道不支持此订单的支付方式。",
+  invoice_seller_conflict: "该微信商户号已绑定其他 StarPAY 商户。",
   invoice_not_found: "未找到当前商户的开票记录。",
   invoice_not_issued: "发票尚未开具完成，暂时无法下载。",
+  invoice_file_expired: "下载链接已过期，请重新获取发票文件。",
+  invoice_file_unavailable: "平台发票文件暂不可用，请稍后重新获取。",
   invoice_payment_merchant_mismatch: "原订单的微信收款商户与开票主体不一致，不能以当前商户开具。",
-  invoice_seller_conflict: "该微信商户号已绑定其他 StarPAY 商户。",
-  invoice_profile_unavailable: "请先配置商户开票资料并完成授权。",
+  invoice_profile_unavailable: "平台尚未为当前商户配置并启用开票主体，请联系平台管理员处理。",
+  invoice_subscription_required: "请先开通100元/365天的年度开票服务，再提交新的发票申请；已有申请仍可查询和下载。",
   invoice_order_unconfirmed: "订单尚未确认支付成功，或不属于当前商户。",
   invoice_refund_conflict: "订单已退款或正在退款，不能提交开票。",
   invoice_legacy_conflict: "订单已有历史发票或申请，请核对原记录。",
@@ -49,13 +58,22 @@ const unavailableProvider: InvoiceProvider = {
   authorize: async () => unavailable(), issue: async () => unavailable(), query: async () => unavailable(),
   download: async () => unavailable(), invite: async () => unavailable(),
 };
+const faceAuthStatusInput = z.object({ rzid: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/) }).strict();
 
 export function createInvoiceRoutes(options: InvoiceRouteOptions) {
   const app = new Hono();
   const auth = merchantMutationAuth(options, "invoice");
+  const roles = new WeakMap<Request, InvoiceAccess["role"]>();
+  const authenticate = async (request: Request, write: boolean) => {
+    const session = await auth.authenticate(request, write);
+    roles.set(request, session.access.role);
+    return session;
+  };
   const service = createInvoiceService({ database: options.database, provider: options.provider ?? unavailableProvider,
-    canIssue: () => options.enabled,
+    ...(options.permanentInvoiceMerchantIds ? { permanentInvoiceMerchantIds: options.permanentInvoiceMerchantIds } : {}),
+    canIssue: access => options.enabled && (options.globalIssuanceEnabled !== false || options.permanentInvoiceMerchantIds?.includes(access.merchantId) === true),
     ...(options.clock ? { clock: options.clock } : {}) });
+  const files = createInvoiceFiles(options);
   const providerConfigured = Boolean(options.provider);
   const reconciliation = options.provider ? createInvoiceReconciliation({ ...options, provider: options.provider }) : null;
   app.use("*", async (context, next) => {
@@ -67,17 +85,21 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     if (error instanceof MerchantAccessError) return context.json({ ok: false, code: error.code, error: "请检查当前商户权限和登录状态。" },
       error.code === "unauthenticated" ? 401 : error.code === "unavailable" ? 503 : 403);
     if (error instanceof ZodError) return context.json({ ok: false, code: "invoice_invalid", error: "请核对开票资料、税号、税目和税率。" }, 400);
-    if (error instanceof InvoiceError) return context.json({ ok: false, code: error.code, error: messages[error.code] ?? "开票操作未完成，请核对当前商户、订单和申请状态。" }, error.status);
+    if (error instanceof InvoiceError) return context.json({ ok: false,
+      ...invoiceErrorView(error.code, messages[error.code] ?? "开票操作未完成，请核对当前商户、订单和申请状态。", roles.get(context.req.raw)) }, error.status);
     console.error("invoice route failed", { path: context.req.path, errorType: error.name });
     return context.json({ ok: false, code: "invoice_unavailable", error: "开票服务暂不可用，请查询原申请状态。" }, 503);
   });
 
   const canPrepare = options.provider?.kind === "fa-piao";
+  const canServeInvoices = () => options.enabled;
+  const canIssueFor = (merchantId: string) => options.enabled
+    && (options.globalIssuanceEnabled !== false || options.permanentInvoiceMerchantIds?.includes(merchantId) === true);
   const supportsReconcile = canPrepare && Boolean(options.provider?.reviewInvoice);
   const authenticateWrite = async (request: Request, requireProvider = true, preparing = false) => {
-    const session = await auth.authenticate(request, true);
+    const session = await authenticate(request, true);
     if (!["admin", "owner"].includes(session.access.role)) throw new MerchantAccessError("forbidden");
-    if (!options.enabled && !(preparing && canPrepare)) throw new InvoiceError("invoice_disabled", 503, "invoice changes are disabled");
+    if (!canServeInvoices() && !(preparing && canPrepare)) throw new InvoiceError("invoice_disabled", 503, "invoice changes are disabled");
     if (requireProvider && !providerConfigured) unavailable();
     return session;
   };
@@ -89,50 +111,94 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
   };
 
   app.get("/session", async context => {
-    const { access, cookie } = await auth.authenticate(context.req.raw, false);
+    const { access, cookie } = await authenticate(context.req.raw, false);
     const profile = service.getProfile(access);
-    const canWrite = options.enabled && ["owner", "admin"].includes(access.role);
-    const canConfigure = (options.enabled || canPrepare) && access.role === "admin";
+    const permanentInvoiceAccess = options.permanentInvoiceMerchantIds?.includes(access.merchantId) === true;
+    const canWrite = canServeInvoices() && canIssueFor(access.merchantId) && ["owner", "admin"].includes(access.role);
+    const canConfigure = (canServeInvoices() || canPrepare) && access.role === "admin";
     const canReconcile = supportsReconcile && access.role === "admin";
-    return context.json({ ok: true, data: { merchantId: access.merchantId, enabled: options.enabled, providerConfigured, providerKind: options.provider?.kind ?? "wechat", profile,
+    const subscriptionRequired = !permanentInvoiceAccess && (options.provider?.kind === "fa-piao" || profile?.provider === "fa-piao");
+    const subscription = subscriptionRequired ? options.database.read(sql => readInvoiceSubscription(sql, access.epayMerchantId, (options.clock ?? Date.now)())) : null;
+    const hasAccess = canWrite && providerConfigured && (!subscriptionRequired || subscription?.active === true);
+    const current = await service.sellerReadiness(profile, hasAccess);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, enabled: canWrite, providerConfigured,
+      providerKind: invoiceProviderView(options.provider?.kind, access.role), profile: invoiceProfileView(current.profile, access.role),
+      authorizationIssue: invoiceErrorCode(current.reason, access.role),
       platformFeesConfigured: Boolean(options.provider?.platformFees),
-      canConfigure, canReconcile, canRequest: canWrite && providerConfigured && Boolean(profile?.enabled && profile.authorized),
+      permanentInvoiceAccess, subscriptionRequired, subscription,
+      canConfigure, canReconcile, canRequest: hasAccess && Boolean(current.profile?.enabled && current.profile.authorized),
       csrfToken: canWrite || canConfigure || canReconcile ? auth.issue(cookie, access) : null } });
   });
   app.get("/", async context => {
-    const { access } = await auth.authenticate(context.req.raw, false);
+    const { access } = await authenticate(context.req.raw, false);
     const page = context.req.query("page") ?? "1";
     if (!/^[1-9]\d{0,4}$/.test(page)) throw new InvoiceError("invoice_invalid_page", 400, "invalid invoice page");
-    return context.json({ ok: true, data: { merchantId: access.merchantId, ...service.list(access, Number(page)) } });
+    const invoices = service.list(access, Number(page));
+    return context.json({ ok: true, data: { merchantId: access.merchantId, ...invoices,
+      invoices: invoices.invoices.map(invoice => invoiceView(invoice, access.role)) } });
   });
   app.post("/profile", async context => {
     const { access } = await authenticateWrite(context.req.raw, false, true);
     if (access.role !== "admin") throw new MerchantAccessError("forbidden");
     const input = await body(context.req.raw);
-    if (!options.enabled && input && typeof input === "object" && "enabled" in input && input.enabled === true)
+      if (!canServeInvoices() && input && typeof input === "object" && "enabled" in input && input.enabled === true)
       throw new InvoiceError("invoice_disabled", 503, "invoice issuance is disabled");
     if (input && typeof input === "object" && "enabled" in input && input.enabled === true && !providerConfigured) unavailable();
     return context.json({ ok: true, data: { merchantId: access.merchantId, profile: await service.saveProfile(access, input) } });
   });
   app.post("/authorization", async context => {
-    const { access } = await authenticateWrite(context.req.raw);
+    const { access } = await authenticateWrite(context.req.raw, true, canPrepare);
+    if (options.provider?.kind === "fa-piao" && access.role !== "admin") throw new MerchantAccessError("forbidden");
     return context.json({ ok: true, data: { merchantId: access.merchantId, ...await service.checkAuthorization(access) } });
   });
   app.post("/invite", async context => {
-    const { access } = await authenticateWrite(context.req.raw);
+    const { access } = await authenticateWrite(context.req.raw, true, canPrepare);
+    if (options.provider?.kind === "fa-piao" && access.role !== "admin") throw new MerchantAccessError("forbidden");
     return context.json({ ok: true, data: { merchantId: access.merchantId, url: await service.invite(access) } });
+  });
+  app.post("/face-auth/start", async context => {
+    const { access } = await authenticateWrite(context.req.raw, true, true);
+    if (options.provider?.kind === "fa-piao" && access.role !== "admin") throw new MerchantAccessError("forbidden");
+    if (!options.provider?.startFaceAuth) unavailable();
+    try {
+      const session = await options.provider.startFaceAuth();
+      const qrImage = session.source === "grsds" && session.qrData.startsWith("data:image/")
+        ? session.qrData : await QRCode.toDataURL(session.qrData, { errorCorrectionLevel: "M", margin: 2, width: 320 });
+      return context.json({ ok: true, data: { merchantId: access.merchantId, rzid: session.rzid, source: session.source, qrImage } });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string")
+        throw new InvoiceError(String((error as { code: string }).code), 409, "invoice provider authorization requires action");
+      throw new InvoiceError("invoice_provider_unavailable", 503, "invoice authorization QR code is unavailable");
+    }
+  });
+  app.post("/face-auth/status", async context => {
+    const { access } = await authenticateWrite(context.req.raw, true, true);
+    if (options.provider?.kind === "fa-piao" && access.role !== "admin") throw new MerchantAccessError("forbidden");
+    if (!options.provider?.checkFaceAuth) unavailable();
+    const input = faceAuthStatusInput.parse(await body(context.req.raw));
+    try {
+      const status = await options.provider.checkFaceAuth(input.rzid);
+      const authorization = status.status === "AUTHORIZED" ? await service.checkAuthorization(access) : undefined;
+      return context.json({ ok: true, data: { merchantId: access.merchantId, ...status, ...(authorization ? { profile: authorization.profile } : {}) } });
+    } catch (error) {
+      if (error instanceof InvoiceError) throw error;
+      if (error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string")
+        throw new InvoiceError(String((error as { code: string }).code), 409, "invoice provider authorization requires action");
+      throw new InvoiceError("invoice_provider_unavailable", 503, "invoice authorization status is unavailable");
+    }
   });
   app.post("/applications", async context => {
     const { access } = await authenticateWrite(context.req.raw);
     const invoice = await service.createAndIssue(access, await body(context.req.raw));
-    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice } });
+    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: invoiceView(invoice, access.role) } });
   });
   app.post("/:id/refresh", async context => {
     const { access } = await authenticateWrite(context.req.raw);
-    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: await service.refresh(access, context.req.param("id")) } });
+    return context.json({ ok: true, data: { merchantId: access.merchantId,
+      invoice: invoiceView(await service.refresh(access, context.req.param("id")), access.role) } });
   });
   const authenticateReconcile = async (request: Request) => {
-    const { access } = await auth.authenticate(request, true);
+    const { access } = await authenticate(request, true);
     if (access.role !== "admin") throw new MerchantAccessError("forbidden");
     if (!supportsReconcile || !reconciliation) throw new InvoiceError("invoice_reconcile_unavailable", 503, "invoice reconciliation unavailable");
     return access;
@@ -149,7 +215,9 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
   });
   app.post("/:id/files", async context => {
     const { access } = await authenticateWrite(context.req.raw);
-    return context.json({ ok: true, data: { merchantId: access.merchantId, url: await service.download(access, context.req.param("id")) } });
+    const id = context.req.param("id"), source = await service.download(access, id);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, url: files.issue(source, id, new URL(context.req.url).pathname) } });
   });
+  app.get("/:id/files/:token", context => files.download(context.req.param("token"), context.req.raw.signal, context.req.param("id")));
   return app;
 }

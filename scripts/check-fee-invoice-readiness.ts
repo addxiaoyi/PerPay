@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { DatabaseSync } from "node:sqlite";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { readFaPiaoCredentials, createFaPiaoRuntime } from "../src/invoices/fa-piao-runtime.ts";
 import { createFeeInvoiceService } from "../src/invoices/fee-service.ts";
 import { FaPiaoError } from "../src/invoices/fa-piao-client.ts";
@@ -13,7 +13,8 @@ try {
   sql.exec("PRAGMA query_only=ON");
   const database = { read: <T>(read: (sql: DatabaseSync) => T) => read(sql), write: (): never => { throw new Error("readiness inspection prohibits database writes"); } };
   const credentials = readFaPiaoCredentials(values.credentials);
-  const provider = createFaPiaoRuntime({ database, credentialFile: values.credentials, allowIssue: false });
+  const provider = createFaPiaoRuntime({ database, credentialFile: values.credentials,
+    tokenFile: join(dirname(values.database), "fa-piao-token.private.json"), allowIssue: false });
   const service = createFeeInvoiceService({ database, provider, canIssue: () => false });
   let providerCode: string | null = "NOT_CHECKED", authorized = false;
   if (values["check-provider"] && provider.platformFees && provider.checkStatus) {

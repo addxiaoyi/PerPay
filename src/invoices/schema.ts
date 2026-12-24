@@ -119,3 +119,90 @@ export const FA_PIAO_SCHEMA_SQL = `
 export const INVOICE_RECONCILIATION_SCHEMA_SQL = `
   CREATE UNIQUE INDEX epay_tax_receipt_invoice_number ON epay_tax_invoice_provider_receipts(invoice_no);
 `;
+
+export const SHARED_INVOICE_SELLER_SCHEMA_SQL = `
+  CREATE TABLE epay_tax_invoice_profiles_v2 (
+    merchant_id INTEGER PRIMARY KEY REFERENCES epay_merchant_accounts(merchant_id),
+    sub_mch_id TEXT NOT NULL,
+    seller_name TEXT NOT NULL,
+    seller_tax_id TEXT NOT NULL,
+    billing_person_id TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    tax_code TEXT NOT NULL,
+    tax_rate_bps INTEGER NOT NULL CHECK(tax_rate_bps BETWEEN 0 AND 2500),
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    authorized INTEGER NOT NULL CHECK(authorized IN (0,1)),
+    authorization_checked_at INTEGER NOT NULL CHECK(authorization_checked_at>=0),
+    version INTEGER NOT NULL CHECK(version>=1),
+    updated_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL CHECK(updated_at>=0),
+    provider TEXT NOT NULL DEFAULT 'wechat' CHECK(provider IN ('wechat','fa-piao')),
+    CHECK(enabled=0 OR authorized=1)
+  ) STRICT;
+  INSERT INTO epay_tax_invoice_profiles_v2 SELECT * FROM epay_tax_invoice_profiles;
+  DROP TABLE epay_tax_invoice_profiles;
+  ALTER TABLE epay_tax_invoice_profiles_v2 RENAME TO epay_tax_invoice_profiles;
+`;
+
+const balanceInvoiceRequest = TAX_INVOICE_SCHEMA_SQL
+  .slice(TAX_INVOICE_SCHEMA_SQL.indexOf("  CREATE TABLE epay_tax_invoice_requests"), TAX_INVOICE_SCHEMA_SQL.indexOf("  CREATE INDEX"))
+  .replace("CREATE TABLE epay_tax_invoice_requests", "CREATE TABLE epay_tax_invoice_requests_v2")
+  .replace("CHECK(payment_type='wxpay')", "CHECK(payment_type IN ('wxpay','alipay','balance'))");
+const invoiceTriggers = [...TAX_INVOICE_SCHEMA_SQL.matchAll(/CREATE TRIGGER ([a-z_]+)/g)]
+  .map(match => `DROP TRIGGER ${match[1]};`).join("\n");
+const balanceInvoiceGuards = `
+  CREATE TRIGGER epay_tax_invoice_balance_identity BEFORE INSERT ON epay_tax_invoice_requests
+    WHEN NEW.payment_type='balance' AND NOT EXISTS(
+      SELECT 1 FROM epay_orders o JOIN epay_balance_orders b ON b.trade_no=o.trade_no JOIN epay_balance_confirmations c ON c.trade_no=o.trade_no
+      JOIN epay_balance_ledger debit ON debit.entry_id=c.payer_entry_id JOIN epay_balance_ledger credit ON credit.entry_id=c.receiver_entry_id
+      WHERE o.trade_no=NEW.trade_no AND o.merchant_id=NEW.merchant_id AND o.type_code='balance' AND o.status='PAID'
+        AND o.money_cents=NEW.amount_cents AND o.real_money_cents=NEW.amount_cents AND o.get_money_cents=NEW.amount_cents
+        AND o.api_trade_no=NEW.provider_trade_no AND c.merchant_id=o.merchant_id AND c.amount_cents=NEW.amount_cents AND b.merchant_id=o.merchant_id
+        AND b.fee_cents=c.fee_cents AND c.provider_trade_no=o.api_trade_no
+        AND debit.merchant_id=c.payer_merchant_id AND debit.entry_type='balance_payment_out' AND debit.source='perpay_balance'
+        AND debit.available_delta_cents=-c.amount_cents AND debit.frozen_delta_cents=0
+        AND credit.merchant_id=c.merchant_id AND credit.entry_type='payment_paid' AND credit.source='perpay_epay'
+        AND credit.available_delta_cents=c.amount_cents-c.fee_cents AND credit.frozen_delta_cents=0)
+    BEGIN SELECT RAISE(ABORT,'balance invoice requires a confirmed ledger-backed payment'); END;
+  CREATE TRIGGER epay_tax_invoice_balance_refund_guard BEFORE INSERT ON epay_tax_invoice_requests
+    WHEN EXISTS(SELECT 1 FROM epay_balance_refunds WHERE trade_no=NEW.trade_no)
+    BEGIN SELECT RAISE(ABORT,'invoice conflicts with balance refund'); END;
+  CREATE TRIGGER epay_balance_refund_invoice_guard BEFORE INSERT ON epay_balance_refunds
+    WHEN EXISTS(SELECT 1 FROM epay_tax_invoice_requests WHERE trade_no=NEW.trade_no AND status NOT IN ('FAILED','REVERSED'))
+    BEGIN SELECT RAISE(ABORT,'balance refund requires invoice reconciliation or red cancellation'); END;
+`;
+const invoiceRequestGuards = TAX_INVOICE_SCHEMA_SQL.slice(TAX_INVOICE_SCHEMA_SQL.indexOf("  CREATE INDEX"));
+export const BALANCE_INVOICE_SCHEMA_SQL = `
+  ${invoiceTriggers}
+  DROP TRIGGER epay_fee_receipt_number_guard;
+  DROP TRIGGER epay_tax_receipt_number_guard;
+  DROP TRIGGER epay_tax_receipt_immutable;
+  DROP TRIGGER epay_tax_receipt_no_delete;
+  DROP INDEX epay_tax_receipt_invoice_number;
+  ${balanceInvoiceRequest}
+  INSERT INTO epay_tax_invoice_requests_v2 SELECT * FROM epay_tax_invoice_requests;
+  CREATE TABLE epay_tax_invoice_provider_receipts_v2 (
+    request_no TEXT PRIMARY KEY REFERENCES epay_tax_invoice_requests_v2(request_no),
+    provider TEXT NOT NULL CHECK(provider='fa-piao'),
+    invoice_no TEXT NOT NULL CHECK(length(invoice_no)=20 AND invoice_no NOT GLOB '*[^0-9]*'),
+    created_at INTEGER NOT NULL CHECK(created_at>=0)
+  ) STRICT;
+  INSERT INTO epay_tax_invoice_provider_receipts_v2 SELECT * FROM epay_tax_invoice_provider_receipts;
+  DROP TABLE epay_tax_invoice_provider_receipts;
+  DROP TABLE epay_tax_invoice_requests;
+  ALTER TABLE epay_tax_invoice_requests_v2 RENAME TO epay_tax_invoice_requests;
+  ALTER TABLE epay_tax_invoice_provider_receipts_v2 RENAME TO epay_tax_invoice_provider_receipts;
+  ${invoiceRequestGuards}
+  CREATE TRIGGER epay_tax_receipt_immutable BEFORE UPDATE ON epay_tax_invoice_provider_receipts
+    BEGIN SELECT RAISE(ABORT,'invoice receipt is immutable'); END;
+  CREATE TRIGGER epay_tax_receipt_no_delete BEFORE DELETE ON epay_tax_invoice_provider_receipts
+    BEGIN SELECT RAISE(ABORT,'invoice receipt is immutable'); END;
+  CREATE UNIQUE INDEX epay_tax_receipt_invoice_number ON epay_tax_invoice_provider_receipts(invoice_no);
+  CREATE TRIGGER epay_fee_receipt_number_guard BEFORE INSERT ON epay_fee_invoice_provider_receipts
+    WHEN EXISTS(SELECT 1 FROM epay_tax_invoice_provider_receipts WHERE invoice_no=NEW.invoice_no)
+    BEGIN SELECT RAISE(ABORT,'invoice number already used'); END;
+  CREATE TRIGGER epay_tax_receipt_number_guard BEFORE INSERT ON epay_tax_invoice_provider_receipts
+    WHEN EXISTS(SELECT 1 FROM epay_fee_invoice_provider_receipts WHERE invoice_no=NEW.invoice_no)
+    BEGIN SELECT RAISE(ABORT,'invoice number already used'); END;
+  ${balanceInvoiceGuards}
+`;

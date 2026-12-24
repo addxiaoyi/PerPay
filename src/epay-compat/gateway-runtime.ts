@@ -45,6 +45,8 @@ export function createEPayRuntime(options: {
   basePath: string;
   identityOrigin?: string | undefined;
   invoiceProvider?: InvoiceProvider;
+  permanentInvoiceMerchantIds?: readonly string[];
+  globalInvoiceIssuanceEnabled?: boolean;
   onError: (code: string) => void;
 }) {
   const { database, masterKey, config } = options;
@@ -105,9 +107,11 @@ export function createEPayRuntime(options: {
   runtime.app.route("/", createSourceSyncRoute({ database, masterKey, onError: options.onError }));
   runtime.app.route("/", createAlipayWebReturn(shared, options.basePath));
   if (options.identityOrigin) runtime.app.route("/tax-invoices", createInvoiceAutomationRoutes({
-    ...shared, identityOrigin: options.identityOrigin, publicOrigin: options.publicOrigin, bridgeSecret,
+    ...shared, identityOrigin: options.identityOrigin, publicOrigin: options.publicOrigin, basePath: options.basePath, bridgeSecret,
     ...(options.invoiceProvider ? { provider: options.invoiceProvider } : {}),
-    onError: options.onError,
+    ...(options.permanentInvoiceMerchantIds ? { permanentInvoiceMerchantIds: options.permanentInvoiceMerchantIds } : {}),
+    globalIssuanceEnabled: options.globalInvoiceIssuanceEnabled ?? false,
+    allowedMainMerchantIds: config.invoiceApiMerchantIds ?? [], onError: options.onError,
     enabled: () => config.mode === "live" && runtime.admission().acceptingRequests && runtime.admission().acceptingOrders,
   }));
   const queries = new EPayPaymentQueryScheduler({ database, intervalMilliseconds: 5_000, maximumPerRun: 20, maximumConcurrency: 3, onError: options.onError, query: {

@@ -36,6 +36,8 @@ type Options = {
   readonly clock?: () => number;
   readonly payouts?: PayoutServices;
   readonly invoiceProvider?: InvoiceProvider;
+  readonly permanentInvoiceMerchantIds?: readonly string[];
+  readonly globalInvoiceIssuanceEnabled?: boolean;
   readonly invoiceAutoSync?: boolean;
   readonly balancePaymentsEnabled?: () => boolean;
   readonly topupGateway?: { fetch(request:Request):Response|Promise<Response> } | undefined;
@@ -96,8 +98,9 @@ export function createMainMerchantConsole(options: Options) {
   app.route("/callbacks", createCallbackRetryRoutes({ ...options, enabled: options.allowAdministration }));
   app.route("/profile", createMerchantProfileRoutes({ ...options, enabled: options.allowAdministration }));
   app.route("/management", createMerchantManagementRoutes({ ...options, enabled: options.allowAdministration }));
-  app.route("/tax-invoices", createInvoiceRoutes({ ...options, provider: options.invoiceProvider, enabled: options.allowAdministration }));
-  app.route("/fee-invoices", createFeeInvoiceRoutes({ ...options, provider: options.invoiceProvider, enabled: options.allowAdministration, autoSyncEnabled: options.invoiceAutoSync === true }));
+  app.route("/tax-invoices", createInvoiceRoutes({ ...options, provider: options.invoiceProvider, enabled: options.allowAdministration, ...(options.globalInvoiceIssuanceEnabled === undefined ? {} : { globalIssuanceEnabled: options.globalInvoiceIssuanceEnabled }),
+    ...(options.permanentInvoiceMerchantIds ? { permanentInvoiceMerchantIds: options.permanentInvoiceMerchantIds } : {}) }));
+  app.route("/fee-invoices", createFeeInvoiceRoutes({ ...options, provider: options.invoiceProvider, enabled: options.allowAdministration, ...(options.globalInvoiceIssuanceEnabled === undefined ? {} : { globalIssuanceEnabled: options.globalInvoiceIssuanceEnabled }), autoSyncEnabled: options.invoiceAutoSync === true }));
   app.route("/balance-payments",createBalancePayerRoutes({ ...options,enabled:()=>options.allowAdministration&&(options.balancePaymentsEnabled?.()??false) }));
   app.all('/topups',context=>{
     if(!options.topupGateway)return context.json({ok:false,code:'topup_disabled'},503);

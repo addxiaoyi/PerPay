@@ -17,6 +17,7 @@ export type InvoiceAutomationReport = {
 
 export async function checkInvoiceAutomation(options: {
   credentials: FaPiaoCredentials;
+  tokenFile?: string | undefined;
   eligibleProfiles: number;
   issuanceEnabled: boolean;
   automaticQueryEnabled: boolean;
@@ -34,6 +35,7 @@ export async function checkInvoiceAutomation(options: {
     try {
       // The diagnostic client cannot issue invoices even when production issuance is enabled.
       const client = createFaPiaoClient({ credentials: options.credentials, allowIssue: false,
+        ...(options.tokenFile ? { tokenFile: options.tokenFile } : {}),
         ...(options.transport ? { transport: options.transport } : {}), clock: () => now });
       const reply = await client.checkLogin(undefined, true);
       remoteVerification = reply.code === 200 ? "PASSED" : "FAILED";

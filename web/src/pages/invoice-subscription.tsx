@@ -7,6 +7,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 type Session={subscription:{active:boolean;validUntil:number;priceCents:number;durationDays:number};balance:{availableCents:number;version:number};canPurchase:boolean;issuanceEnabled?:boolean;csrfToken:string|null};
 type Command={requestId:string;expectedBalanceVersion:number;expectedValidUntil:number;acknowledgePendingIssuance:boolean};
+const subscriptionErrors: Record<string,string> = {
+  invoice_not_authorized: "平台授权尚未核实，年费未扣款；请联系平台管理员处理。",
+  invoice_provider_unavailable: "平台开票状态暂时无法核实，年费未扣款；请保留原请求并联系平台管理员。",
+  invoice_disabled: "平台开票年服务当前未开放，年费未扣款。",
+  subscription_conflict: "余额或服务期限已变化，年费未扣款；请刷新后重新确认。",
+};
+function subscriptionFailure(error: Error) {
+  return error instanceof MerchantConsoleError
+    ? subscriptionErrors[error.code] ?? error.message
+    : "年费开通结果暂未确认，未自动重复扣款；请保留原请求并联系平台管理员。";
+}
 export function InvoiceSubscription({merchantId}:{merchantId:string}){
   const [confirmed,setConfirmed]=useState(false),[pending,setPending]=useState<Command|null>(null),client=useQueryClient();
   const session=useQuery({queryKey:['merchant-console',merchantId,'invoice-subscription'],queryFn:({signal})=>merchantRequest<Session>('fee-invoices/subscription',{merchantId},signal),retry:false});
@@ -26,7 +37,7 @@ export function InvoiceSubscription({merchantId}:{merchantId:string}){
       <label className="flex min-h-11 items-center gap-2 text-sm"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={!state.canPurchase||buy.isPending}/>{state.issuanceEnabled===true?'确认从本商户可用余额扣除 100 元年费。':'我已了解预开通和计期说明，确认从商户余额扣除 100 元。'}</label>
       <Button className="min-h-11" onClick={purchase} disabled={!confirmed||(!state.canPurchase&&!pending)||buy.isPending||(!pending&&state.balance.availableCents<state.subscription.priceCents)}>{buy.isPending?'正在核对开通结果…':pending?'核对原年费请求':state.subscription.active?'续费一年（扣余额100元）':'开通一年（扣余额100元）'}</Button>
     </>}</ConsoleQuery>
-    {buy.isError&&<p role="alert" className="text-sm text-destructive">{buy.error.message}</p>}
+    {buy.isError&&<p role="alert" className="text-sm text-destructive">{subscriptionFailure(buy.error)}</p>}
     {buy.isSuccess&&<p role="status" className="text-sm">年费已记入余额流水，服务期限已更新。</p>}
   </div>;
 }

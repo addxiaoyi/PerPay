@@ -9,7 +9,7 @@ export function createInvoiceRuntime(options: {
   database: Pick<AppDatabase, "read" | "write" | "instanceId">;
   masterKey: Uint8Array;
   transport?: typeof fetch; clock?: () => number;
-} & ({ provider?: "wechat"; credentialId: string; signingKeyId: string } | { provider: "fa-piao"; credentialFile: string; allowIssue: boolean })) {
+} & ({ provider?: "wechat"; credentialId: string; signingKeyId: string } | { provider: "fa-piao"; credentialFile: string; allowIssue: boolean; globalIssuanceEnabled?: boolean; tokenFile?: string | undefined })) {
   if (options.provider === "fa-piao") return createFaPiaoRuntime(options);
   const clock = options.clock ?? Date.now;
   const cipher = new RuntimeSecretCipher(options.masterKey, options.database.instanceId());

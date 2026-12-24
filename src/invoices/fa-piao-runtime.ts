@@ -35,11 +35,12 @@ export function readFaPiaoCredentials(path: string, allowIssue = false) {
 }
 
 export function createFaPiaoRuntime(options: {
-  database: Pick<AppDatabase, "read" | "write">; credentialFile: string; allowIssue: boolean;
-  transport?: typeof fetch; clock?: () => number;
+  database: Pick<AppDatabase, "read" | "write">; credentialFile: string; allowIssue: boolean; globalIssuanceEnabled?: boolean;
+  transport?: typeof fetch; clock?: () => number; tokenFile?: string | undefined;
 }) {
   const credentials = readFaPiaoCredentials(options.credentialFile, options.allowIssue), clock = options.clock ?? Date.now;
-  return createFaPiaoInvoiceProvider({ ...options, credentials, receipts: {
+  const tokenFile = options.tokenFile ?? `${options.credentialFile}.token`;
+  return createFaPiaoInvoiceProvider({ ...options, tokenFile, credentials, receipts: {
     load: requestNo => options.database.read(sql => savedReceipt(sql, requestNo)),
     save: (requestNo, invoiceNo) => options.database.write(sql => saveReceipt(sql, requestNo, invoiceNo, clock())),
   } });

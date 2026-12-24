@@ -25,7 +25,7 @@ import { EPAY_MAIN_DELTA_SCHEMA_SQL } from "../epay-compat/main-delta-schema.ts"
 import { EPAY_LEGACY_DELTA_SCHEMA_SQL } from "../epay-compat/legacy-delta-schema.ts";
 import { MAIN_NATIVE_ORDER_SCHEMA } from "../epay-compat/main-native-schema.ts";
 import { MAIN_ORDER_ACCESS_SCHEMA } from "../epay-compat/main-order-access.ts";
-import { FA_PIAO_SCHEMA_SQL, INVOICE_RECONCILIATION_SCHEMA_SQL, TAX_INVOICE_SCHEMA_SQL } from "../invoices/schema.ts";
+import { BALANCE_INVOICE_SCHEMA_SQL, FA_PIAO_SCHEMA_SQL, INVOICE_RECONCILIATION_SCHEMA_SQL, SHARED_INVOICE_SELLER_SCHEMA_SQL, TAX_INVOICE_SCHEMA_SQL } from "../invoices/schema.ts";
 import { FEE_INVOICE_SCHEMA_SQL } from "../invoices/fee-schema.ts";
 import { BALANCE_PAYMENT_SCHEMA_SQL } from "../epay-compat/balance-payment-schema.ts";
 import { TOPUP_SCHEMA_SQL } from "../epay-compat/topup-schema.ts";
@@ -5236,4 +5236,6 @@ export const migrations: readonly Migration[] = [
   { version: 72, name: "epay_platform_fee_invoices", sql: FEE_INVOICE_SCHEMA_SQL },
   { version: 73, name: "epay_balance_payments_and_invoice_subscriptions", sql: BALANCE_PAYMENT_SCHEMA_SQL },
   { version: 74, name: "epay_merchant_balance_topups", sql: TOPUP_SCHEMA_SQL },
+  { version: 75, name: "epay_shared_invoice_seller", sql: SHARED_INVOICE_SELLER_SCHEMA_SQL },
+  { version: 76, name: "epay_balance_customer_invoices", sql: BALANCE_INVOICE_SCHEMA_SQL },
 ] as const;

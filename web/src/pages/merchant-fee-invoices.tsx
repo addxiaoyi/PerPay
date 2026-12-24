@@ -21,12 +21,14 @@ type Readiness = { configured: boolean; issuanceEnabled: boolean; feeEnabled: bo
   preview: { tradeNo: string; amountCents: number; nextAt: number }[] };
 const statuses: Record<string, string> = { UNKNOWN: "待核实原申请", PROCESSING: "开票处理中", ISSUED: "已开票", FAILED: "开票失败", REVERSED: "已红冲", REVERSING: "红冲处理中" };
 const problems: Record<string, string> = {
-  fapiao_service_expired: "fa-piao 企业服务已到期，等待续期后复检。",
-  fapiao_sms_required: "开票员需要在 fa-piao 完成短信认证。",
-  fapiao_face_required: "开票员需要在 fa-piao 完成扫脸认证。",
-  fapiao_authorization_expired: "开票平台授权已失效，请管理员重新检查。",
+  invoice_service_expired: "平台开票服务有效期正在核对，请联系平台管理员处理。",
+  invoice_reconcile_required: "平台正在核对原开票申请，请联系平台管理员处理；请勿重复申请。",
+  fapiao_service_expired: "开票服务有效期正在核对，请联系平台管理员处理。",
+  fapiao_sms_required: "开票服务正在核对授权状态，请联系平台管理员处理，购方资料无需重复填写。",
+  fapiao_face_required: "开票服务正在核对授权状态，请联系平台管理员处理，购方资料无需重复填写。",
+  fapiao_authorization_expired: "开票服务授权需要更新，请联系平台管理员处理。",
   invoice_provider_unavailable: "暂时无法核实开票平台状态，系统会退避后再检查。",
-  invoice_not_authorized: "开票员或企业授权尚未就绪。",
+  invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理。",
   invoice_profile_unavailable: "请先保存本商户的真实购方资料。",
   invoice_refund_conflict: "该支付正在退款或已退款，请先核对原发票。",
   invoice_order_unconfirmed: "原支付与账务凭证尚未一致确认，暂不申请。",
@@ -44,7 +46,7 @@ export function MerchantFeeInvoices({ merchantId, admin }: { merchantId: string;
   return <section className="space-y-4 rounded-lg border p-5" aria-label="平台服务费发票">
     <div><h3 className="text-lg font-semibold">平台服务费发票</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">上海舵星向本商户开具实际收取的技术服务费发票，金额取自原支付的已确认扣费记录。</p></div>
     <ConsoleQuery query={session}>{access => <>
-      {!access.enabled && <p role="status" className="text-sm">真实开票已关闭。可先维护本商户的购方资料，资料齐全并启用平台开票后才会处理。</p>}
+      {!access.enabled && <p role="status" className="text-sm">真实开票已关闭。商户可继续维护购方资料，平台开票服务启用后再处理申请。</p>}
       {access.seller && <p className="break-all text-sm">销方：{access.seller.sellerName}；项目：{access.seller.itemName}；税收编码：{access.seller.taxCode}；税率：{access.seller.taxRateBps / 100}%</p>}
       {access.canConfigure && <BuyerForm key={JSON.stringify(access.buyer)} merchantId={merchantId} buyer={access.buyer} />}
       {!access.canConfigure && access.buyer && <p className="break-all text-sm">购方：{access.buyer.title}；接收邮箱：{access.buyer.email}</p>}
@@ -58,7 +60,7 @@ export function MerchantFeeInvoices({ merchantId, admin }: { merchantId: string;
         <p className="break-all">{invoice.title} · ¥ {centsText(invoice.amountCents)} · {statuses[invoice.status] ?? "待核实"}</p>
         <p className="break-all text-xs text-muted-foreground">原支付：{invoice.tradeNo}；{dateText(invoice.createdAt)}</p>
         {invoice.invoiceNo && <p className="break-all">发票号：{invoice.invoiceNo}</p>}
-        {invoice.errorCode && problems[invoice.errorCode] && <p role="status">{problems[invoice.errorCode]}</p>}
+        {invoice.errorCode && problems[invoice.errorCode] && <p role="status">{invoice.errorCode.startsWith("fapiao_") ? "平台开票申请状态需要核对，请联系平台管理员处理；请勿重复申请。" : problems[invoice.errorCode]}</p>}
         <FeeFiles merchantId={merchantId} invoice={invoice} enabled={session.data?.enabled === true} />
         {admin && ["UNKNOWN", "PROCESSING"].includes(invoice.status) && <InvoiceReconciliation merchantId={merchantId} invoiceId={invoice.id} applicationNo={invoice.applicationNo} />}
       </li>)}</ul>
@@ -88,7 +90,7 @@ function FeeReadiness({ merchantId, admin }: { merchantId: string; admin: boolea
         {!state.buyerReady && <li>本商户购方资料尚未维护。</li>}
         {state.buyerReady && !state.buyerAutoInvoice && <li>本商户尚未选择自动申请。</li>}
         {state.selfInvoice && <li>销购双方为同一企业，不能开具服务费发票。</li>}
-        <li>{state.provider ? state.provider.code ? problems[state.provider.code] ?? "开票平台尚未就绪，请管理员复检。" : "最近一次开票平台授权检查已通过。" : "开票平台授权状态尚未检测。"}</li>
+        <li>{admin ? state.provider ? state.provider.code ? problems[state.provider.code] ?? "开票平台尚未就绪，请管理员复检。" : "最近一次开票平台授权检查已通过。" : "开票平台授权状态尚未检测。" : state.provider?.code ? "平台开票服务正在核对，请联系平台管理员处理。" : state.provider ? "开票服务已连接。" : "平台开票服务状态尚未核对。"}</li>
       </ul>
       {state.provider && <p className="text-xs text-muted-foreground">最近检测：{dateText(state.provider.checkedAt)}{state.provider.nextAt > Date.now() ? `；自动处理最早重试：${dateText(state.provider.nextAt)}` : ""}</p>}
       <p>最近 {state.scanLimit} 笔候选记录中有 {state.pendingCount} 笔待处理服务费，合计 ¥ {centsText(state.pendingAmountCents)}。</p>

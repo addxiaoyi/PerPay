@@ -54,6 +54,12 @@ const rawDeploymentConfigSchema = z.object({
   PERPAY_TAX_INVOICE_PROVIDER: z.enum(["wechat", "fa-piao"]).default("wechat"),
   PERPAY_TAX_INVOICE_FAPIAO_CREDENTIAL_FILE: z.string().trim().min(1).optional(),
   PERPAY_TAX_INVOICE_AUTO_SYNC_ENABLED: z.enum(["true", "false"]).default("true"),
+  PERPAY_TAX_INVOICE_API_MERCHANT_IDS: z.string().trim().default("")
+    .transform(value => value === "" ? [] : value.split(",").map(id => id.trim()))
+    .pipe(z.array(z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)).refine(ids => new Set(ids).size === ids.length)),
+  PERPAY_TAX_INVOICE_PERMANENT_MERCHANT_IDS: z.string().trim().default("")
+    .transform(value => value === "" ? [] : value.split(",").map(id => id.trim()))
+    .pipe(z.array(z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)).refine(ids => new Set(ids).size === ids.length)),
   PERPAY_TAX_INVOICE_WECHAT_CREDENTIAL_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   PERPAY_TAX_INVOICE_WECHAT_SIGNING_KEY_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   PERPAY_EPAY_WECHAT_CREDENTIAL_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
@@ -85,9 +91,11 @@ export interface DeploymentConfig {
   readonly merchantShadowBalance: boolean;
   readonly taxInvoices?:
     | { readonly provider?: "wechat"; readonly credentialId: string; readonly signingKeyId: string; readonly autoSync: boolean }
-    | { readonly provider: "fa-piao"; readonly credentialFile: string; readonly allowIssue: boolean; readonly autoSync: boolean };
+    | { readonly provider: "fa-piao"; readonly credentialFile: string; readonly tokenFile: string; readonly allowIssue: boolean; readonly globalIssuanceEnabled: boolean; readonly autoSync: boolean };
+  readonly permanentInvoiceMerchantIds?: readonly string[];
   readonly epayGateway?: {
     readonly mode: "maintenance" | "live";
+    readonly invoiceApiMerchantIds?: readonly string[];
     readonly callbackDelivery: boolean;
     readonly alipayChannelId?: number;
     readonly alipayCertificateFile?: string;
@@ -192,18 +200,21 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Deploy
     publicOrigin: publicUrl.origin,
     basePath,
     secureCookies: publicUrl.protocol === "https:",
+    ...(parsed.data.PERPAY_TAX_INVOICE_PERMANENT_MERCHANT_IDS.length > 0
+      ? { permanentInvoiceMerchantIds: parsed.data.PERPAY_TAX_INVOICE_PERMANENT_MERCHANT_IDS } : {}),
     setupTokenEnabled: parsed.data.PERPAY_SETUP_TOKEN_ENABLED === "true",
     trustedProxy,
     backupIntervalMilliseconds: parsed.data.PERPAY_BACKUP_INTERVAL_SECONDS * 1_000,
     merchantShadowMainOrders: parsed.data.PERPAY_EPAY_SHADOW_MAIN_ORDERS === "true",
     merchantShadowBalance: parsed.data.PERPAY_EPAY_SHADOW_BALANCE === "true",
     ...(invoiceProvider === "fa-piao" && faPiaoCredentialFile
-      ? { taxInvoices: { provider: "fa-piao" as const, credentialFile: resolve(faPiaoCredentialFile), allowIssue: invoiceEnabled,
+      ? { taxInvoices: { provider: "fa-piao" as const, credentialFile: resolve(faPiaoCredentialFile), tokenFile: resolve(dataDir, "fa-piao-token.private.json"),
+        allowIssue: invoiceEnabled || parsed.data.PERPAY_TAX_INVOICE_PERMANENT_MERCHANT_IDS.length > 0, globalIssuanceEnabled: invoiceEnabled,
         autoSync: invoiceEnabled && parsed.data.PERPAY_TAX_INVOICE_AUTO_SYNC_ENABLED === "true" } }
       : invoiceEnabled && invoiceCredential && invoiceSigningKey ? { taxInvoices: { credentialId: invoiceCredential, signingKeyId: invoiceSigningKey, autoSync: parsed.data.PERPAY_TAX_INVOICE_AUTO_SYNC_ENABLED === "true" } } : {}),
     ...(shadowOrigin ? { merchantShadowIdentityOrigin: shadowOrigin } : {}),
     ...(gatewayMode === "off" ? {} : { epayGateway: {
-      mode: gatewayMode, callbackDelivery: gatewayDelivery,
+      mode: gatewayMode, callbackDelivery: gatewayDelivery, invoiceApiMerchantIds: parsed.data.PERPAY_TAX_INVOICE_API_MERCHANT_IDS,
       ...(parsed.data.PERPAY_EPAY_BALANCE_PAYMENTS_ENABLED === "true" ? { balancePaymentsEnabled: true } : {}),
       ...(parsed.data.PERPAY_EPAY_MAIN_BRIDGE_SECRET_FILE ? { mainBridgeSecretFile: parsed.data.PERPAY_EPAY_MAIN_BRIDGE_SECRET_FILE } : {}),
       ...(parsed.data.PERPAY_EPAY_INVOICE_FEE_CENTS === undefined ? {} : { invoiceFeeCents: parsed.data.PERPAY_EPAY_INVOICE_FEE_CENTS }),

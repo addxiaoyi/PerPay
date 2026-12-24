@@ -17,6 +17,7 @@ export function invoiceAmounts(amountCents: number, taxRateBps: number) {
 
 export function createFaPiaoInvoiceProvider(options: {
   credentials: FaPiaoCredentials; allowIssue: boolean; receipts: FaPiaoReceipts; transport?: typeof fetch; clock?: () => number;
+  tokenFile?: string | undefined;
 }): InvoiceProvider {
   const credentials = { ...options.credentials }, client = createFaPiaoClient(options);
   function matches(profile: InvoiceProfile): boolean {
@@ -55,7 +56,7 @@ export function createFaPiaoInvoiceProvider(options: {
     },
     async authorize(profile) {
       const identity = { subMchId: profile.subMchId, billingPersonIds: matches(profile) ? [credentials.username] : [] };
-      if (!matches(profile) || !options.allowIssue) return { ...identity, authorized: false, reason: "issuance_disabled_or_unbound" };
+      if (!matches(profile)) return { ...identity, authorized: false, reason: "invoice_provider_mismatch" };
       const login = await client.checkLogin();
       return { ...identity, authorized: login.code === 200, ...(login.code === 200 ? {} : { reason: providerError(login.code, login.fields) }) };
     },
@@ -64,6 +65,14 @@ export function createFaPiaoInvoiceProvider(options: {
       if (!matches(profile)) return { ...identity, authorized: false, reason: "invoice_provider_mismatch" };
       const login = await client.checkLogin(undefined, true);
       return { ...identity, authorized: login.code === 200, ...(login.code === 200 ? {} : { reason: providerError(login.code, login.fields) }) };
+    },
+    async startFaceAuth() {
+      const session = await client.faceAuthImage();
+      return { rzid: session.rzid, source: session.source, qrData: session.qrData };
+    },
+    async checkFaceAuth(rzid) {
+      const status = await client.faceAuthState(rzid);
+      return { rzid: status.rzid, status: status.state };
     },
     async issue(request) {
       if (!options.allowIssue) throw new FaPiaoError("issuance_disabled", "NOT_SUBMITTED");

@@ -78,7 +78,7 @@ try {
   const snapshot = settings.initialize();
   await runtime.start(settingsStore.siteStore() ? settingsStore.instanceSnapshot() : snapshot);
   if (config.epayGateway) {
-    epayGateway = createEPayRuntime({ database, masterKey: config.masterKey, config: config.epayGateway, identityOrigin: config.merchantShadowIdentityOrigin, publicOrigin: config.publicOrigin, basePath: config.basePath, ...(invoiceProvider ? { invoiceProvider } : {}), onError: event => console.error(JSON.stringify({ level: "error", event })) });
+    epayGateway = createEPayRuntime({ database, masterKey: config.masterKey, config: config.epayGateway, identityOrigin: config.merchantShadowIdentityOrigin, publicOrigin: config.publicOrigin, basePath: config.basePath, ...(invoiceProvider ? { invoiceProvider } : {}), ...(config.permanentInvoiceMerchantIds ? { permanentInvoiceMerchantIds: config.permanentInvoiceMerchantIds } : {}), globalInvoiceIssuanceEnabled: config.taxInvoices?.provider === "fa-piao" ? config.taxInvoices.globalIssuanceEnabled : config.taxInvoices !== undefined, onError: event => console.error(JSON.stringify({ level: "error", event })) });
   }
   if (invoiceProvider && config.taxInvoices?.autoSync) {
     invoiceQueries = new InvoiceQueryScheduler({ database, query: (request, signal) => invoiceProvider!.query(request, signal),

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { appendAuditEvent } from "../database/identity-store.ts";
 import { readConfirmedOrder } from "../epay-compat/confirmed-order.ts";
 import { InvoiceError, invoiceHttpsUrl, invoiceProfileInput, invoiceRequestInput, invoiceTime, parseInvoiceObservation, verifiedAuthorization,
@@ -6,17 +7,48 @@ import { InvoiceError, invoiceHttpsUrl, invoiceProfileInput, invoiceRequestInput
 import { invoiceIssue, invoiceRow, latestInvoice, publicInvoice, requireInvoiceAccess, requireInvoiceWriter, storedProfile, type InvoiceRow } from "./store.ts";
 import { recordInvoiceObservation } from "./observations.ts";
 import { isBalanceTopup } from "../epay-compat/topup-kind.ts";
+import { readInvoiceSubscription } from "./subscription.ts";
 
-type Options = { database: InvoiceDatabase; provider: InvoiceProvider; clock?: () => number; canIssue?: () => boolean };
+type Options = { database: InvoiceDatabase; provider: InvoiceProvider; clock?: () => number; canIssue?: (access: InvoiceAccess) => boolean; permanentInvoiceMerchantIds?: readonly string[] };
 const profileSnapshot = ({ enabled: _enabled, authorized: _authorized, authorizationCheckedAt: _checked, version: _version, ...profile }: StoredInvoiceProfile): InvoiceProfile => profile;
 const MAX_INVOICE_ATTEMPTS = 5;
 const UNSUBMITTED_ERRORS = new Set(["invoice_not_submitted", "wechat_param_error", "wechat_no_auth", "wechat_rule_limit"]);
+const providerAuthorizationCode = (reason: unknown): string | null => typeof reason === "string" && /^fapiao_[a-z0-9_-]{1,70}$/.test(reason) ? reason : null;
 
-export function createInvoiceService({ database, provider, clock = Date.now, canIssue = () => true }: Options) {
+export function createInvoiceService({ database, provider, clock = Date.now, canIssue = () => true, permanentInvoiceMerchantIds }: Options) {
   const now = () => invoiceTime(clock());
   const getProfile = (access: InvoiceAccess) => database.read(sql => { requireInvoiceAccess(sql, access); return storedProfile(sql, access.epayMerchantId); });
   const readRow = (access: InvoiceAccess, id: string) => database.read(sql => { requireInvoiceAccess(sql, access); return invoiceRow(sql, id, access.epayMerchantId); });
   const writeAccess = (access: InvoiceAccess) => database.read(sql => requireInvoiceWriter(sql, access));
+
+  function requireSubscription(sql: DatabaseSync, access: InvoiceAccess, profile: InvoiceProfile) {
+    const permanentInvoiceAccess = permanentInvoiceMerchantIds?.includes(access.merchantId) === true;
+    if (!permanentInvoiceAccess && profile.provider === "fa-piao" && !readInvoiceSubscription(sql, access.epayMerchantId, now()).active)
+      throw new InvoiceError("invoice_subscription_required", 409, "annual invoice service subscription is required");
+  }
+
+  // Tax login can expire independently of the saved profile. A read must leave its configuration intact.
+  async function sellerReadiness(profile: StoredInvoiceProfile | null, hasAccess: boolean) {
+    if (!hasAccess || !profile?.enabled || !profile.authorized || provider.kind !== "fa-piao") {
+      return { profile, reason: null };
+    }
+    const unavailable = {
+      profile: { ...profile, authorized: false, authorizationCheckedAt: 0 },
+      reason: "invoice_provider_unavailable",
+    };
+    if (!provider.checkStatus) return unavailable;
+    let status: Awaited<ReturnType<typeof provider.checkStatus>>;
+    try {
+      status = await provider.checkStatus(profileSnapshot(profile));
+    } catch {
+      return unavailable;
+    }
+    const authorized = verifiedAuthorization(profile, status);
+    return {
+      profile: { ...profile, authorized, authorizationCheckedAt: now() },
+      reason: authorized ? null : providerAuthorizationCode(status.reason) ?? "invoice_not_authorized",
+    };
+  }
 
   async function authorize(profile: InvoiceProfile): Promise<void> {
     let authorized: boolean;
@@ -35,8 +67,6 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
       requireInvoiceAccess(sql, access, true);
       const current = storedProfile(sql, access.epayMerchantId);
       if ((current?.version ?? 0) !== expectedVersion) throw new InvoiceError("invoice_profile_conflict", 409, "invoice profile version changed");
-      if (sql.prepare("SELECT 1 FROM epay_tax_invoice_profiles WHERE sub_mch_id=? AND merchant_id<>?").get(profile.subMchId, access.epayMerchantId))
-        throw new InvoiceError("invoice_seller_conflict", 409, "invoice seller is already bound to another merchant");
       sql.prepare(`INSERT INTO epay_tax_invoice_profiles(merchant_id,sub_mch_id,seller_name,seller_tax_id,billing_person_id,item_name,tax_code,tax_rate_bps,
         enabled,authorized,authorization_checked_at,version,updated_by,updated_at,provider) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(merchant_id) DO UPDATE SET sub_mch_id=excluded.sub_mch_id,seller_name=excluded.seller_name,seller_tax_id=excluded.seller_tax_id,
@@ -73,7 +103,6 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
       return publicInvoice(row);
     };
     if (existing.same) return duplicate(readRow(access, String(existing.same.invoice_id)));
-    if (provider.platformFees) throw new InvoiceError("invoice_fee_scope_required", 409, "platform fee mode cannot create a full-payment customer invoice");
     const prior = existing.latest;
     if (prior) {
       if (prior.status !== "FAILED") throw new InvoiceError("invoice_request_conflict", 409, "invoice request conflict; the previous attempt is not a confirmed failure");
@@ -89,9 +118,10 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     }
     const profile = getProfile(access);
     if (!profile?.enabled || !profile.authorized) throw new InvoiceError("invoice_profile_unavailable", 409, "invoice profile is not enabled");
-    if (!canIssue()) throw new InvoiceError("invoice_disabled", 503, "invoice issuance is disabled");
+    if (!canIssue(access)) throw new InvoiceError("invoice_disabled", 503, "invoice issuance is disabled");
+    database.read(sql => { requireInvoiceWriter(sql, access); requireSubscription(sql, access, profile); });
     await authorize(profileSnapshot(profile));
-    if (!canIssue()) throw new InvoiceError("invoice_disabled", 503, "invoice issuance was disabled during authorization");
+    if (!canIssue(access)) throw new InvoiceError("invoice_disabled", 503, "invoice issuance was disabled during authorization");
     const requestedAt = now();
     const reserved = database.write(sql => {
       requireInvoiceWriter(sql, access);
@@ -103,16 +133,22 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
         throw new InvoiceError("invoice_request_conflict", 409, "invoice request conflict; a newer attempt exists");
       const current = storedProfile(sql, access.epayMerchantId);
       if (!current?.enabled || !current.authorized || current.version !== profile.version) throw new InvoiceError("invoice_profile_conflict", 409, "invoice profile version changed");
+      requireSubscription(sql, access, current);
       const order = readConfirmedOrder(sql, command.tradeNo, access.epayMerchantId);
       if (!order) throw new InvoiceError("invoice_order_unconfirmed", 409, "invoice requires a confirmed payment");
       const isFaPiao = current.provider === "fa-piao";
-      if (order.type_code !== "wxpay" && !(isFaPiao && order.type_code === "alipay")) throw new InvoiceError("invoice_payment_unsupported", 409, "invoice payment type is unsupported");
-      const payment = isFaPiao ? sql.prepare("SELECT api_trade_no AS provider_trade_no FROM epay_orders WHERE trade_no=? AND merchant_id=?").get(command.tradeNo, access.epayMerchantId)
+      if (order.type_code !== "wxpay" && !(isFaPiao && (order.type_code === "alipay" || order.type_code === "balance")))
+        throw new InvoiceError("invoice_payment_unsupported", 409, "invoice payment type is unsupported");
+      const payment = order.type_code === "balance"
+        ? sql.prepare(`SELECT c.provider_trade_no FROM epay_balance_confirmations c JOIN epay_orders o ON o.trade_no=c.trade_no
+            WHERE c.trade_no=? AND c.merchant_id=? AND o.api_trade_no=c.provider_trade_no AND o.money_cents=c.amount_cents`).get(command.tradeNo, access.epayMerchantId)
+        : isFaPiao ? sql.prepare("SELECT api_trade_no AS provider_trade_no FROM epay_orders WHERE trade_no=? AND merchant_id=?").get(command.tradeNo, access.epayMerchantId)
         : sql.prepare(`SELECT i.provider_merchant_id,c.provider_trade_no FROM epay_wechat_intents i
         JOIN epay_wechat_confirmations c ON c.trade_no=i.trade_no AND c.merchant_id=i.merchant_id
         WHERE i.trade_no=? AND i.merchant_id=?`).get(command.tradeNo, access.epayMerchantId);
       if (!payment?.provider_trade_no || (!isFaPiao && payment.provider_merchant_id !== current.subMchId)) throw new InvoiceError("invoice_payment_merchant_mismatch", 409, "invoice seller differs from the original payment merchant");
-      if (sql.prepare("SELECT 1 FROM epay_native_refunds WHERE trade_no=? AND status NOT IN ('REJECTED','CLOSED')").get(command.tradeNo))
+      if (sql.prepare(`SELECT 1 FROM epay_native_refunds WHERE trade_no=? AND status NOT IN ('REJECTED','CLOSED')
+        UNION ALL SELECT 1 FROM epay_balance_refunds WHERE trade_no=?`).get(command.tradeNo, command.tradeNo))
         throw new InvoiceError("invoice_refund_conflict", 409, "invoice conflicts with refund");
       if (sql.prepare("SELECT 1 FROM epay_invoices WHERE trade_no=? UNION ALL SELECT 1 FROM epay_invoice_applications WHERE trade_no=? LIMIT 1").get(command.tradeNo, command.tradeNo))
         throw new InvoiceError("invoice_legacy_conflict", 409, "invoice has a legacy invoice or application");
@@ -144,15 +180,27 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     const profile = getProfile(access);
     if (!profile) throw new InvoiceError("invoice_profile_unavailable", 409, "invoice profile has not been configured");
     let authorized = false, unavailable = false, billingPersonIds: string[] = [];
+    let authorization: Awaited<ReturnType<InvoiceProvider["authorize"]>>;
     try {
-      const authorization = await provider.authorize(profileSnapshot(profile));
+      authorization = await provider.authorize(profileSnapshot(profile));
       if (authorization.subMchId !== profile.subMchId || !Array.isArray(authorization.billingPersonIds)
           || !authorization.billingPersonIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 64 && !/[\x00-\x1f\x7f]/.test(id)))
         throw new Error("invalid invoice authorization identity");
       billingPersonIds = authorization.billingPersonIds;
       authorized = verifiedAuthorization(profileSnapshot(profile), authorization);
+    } catch (error) {
+      if (provider.kind === "fa-piao") {
+        const code = providerAuthorizationCode(error && typeof error === "object" ? (error as { code?: unknown }).code : undefined);
+        if (code) throw new InvoiceError(code, 409, "invoice provider authorization requires action");
+        throw new InvoiceError("invoice_provider_unavailable", 503, "invoice authorization service is unavailable");
+      }
+      unavailable = true;
+      authorization = { authorized: false, subMchId: profile.subMchId, billingPersonIds: [] };
     }
-    catch { unavailable = true; }
+    if (provider.kind === "fa-piao" && !authorized) {
+      const code = providerAuthorizationCode(authorization.reason);
+      if (code) throw new InvoiceError(code, 409, "invoice provider authorization requires action");
+    }
     const checkedAt = now();
     const saved = database.write(sql => {
       requireInvoiceWriter(sql, access);
@@ -202,6 +250,7 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     });
   }
 
-  return { saveProfile, getProfile, checkAuthorization, invite, createAndIssue, refresh, download, list, read: (access: InvoiceAccess, id: string) => publicInvoice(readRow(access, id)) };
+  return { saveProfile, getProfile, sellerReadiness, checkAuthorization, invite, createAndIssue, refresh, download, list,
+    read: (access: InvoiceAccess, id: string) => publicInvoice(readRow(access, id)) };
 }
 export type InvoiceService = ReturnType<typeof createInvoiceService>;
