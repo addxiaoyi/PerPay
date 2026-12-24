@@ -33,6 +33,7 @@ export type InvoiceAccess = Awaited<ReturnType<typeof authorizeMerchant>>;
 export type InvoiceDatabase = Pick<AppDatabase, "read" | "write">;
 export type InvoiceIssue = {
   kind?: "platform-fee";
+  createdAt?: number;
   requestNo: string; applicationNo: string; merchantId: number; tradeNo: string; amountCents: number;
   paymentType: "wxpay" | "alipay" | "balance"; providerTradeNo: string;
   invoiceNo?: string;

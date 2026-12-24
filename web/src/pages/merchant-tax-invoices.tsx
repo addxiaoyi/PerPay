@@ -49,7 +49,11 @@ const statuses: Record<string, string> = {
 const providerProblems: Record<string, string> = {
   invoice_service_expired: "平台开票服务有效期正在核对，请联系平台管理员处理。",
   invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理，购方资料无需重复填写。",
-  invoice_reconcile_required: "平台正在核对原开票申请，请联系平台管理员处理；请勿重复申请。",
+  invoice_reconcile_required: "请联系管理员核对原申请，避免重复开票。",
+  invoice_sales_empty: "查询时未找到申请当日该抬头的数电普票。请联系管理员核对原申请，避免重复开票。",
+  fapiao_sales_empty: "当前套餐缺少流水查询权限，按申请日和抬头查询也未发现数电普票。请核对税务平台销项记录和原申请回执。",
+  fapiao_sales_manual: "请在税务平台核对原流水、购方和金额，确认原票有效后再回填发票号。",
+  fapiao_sales_denied: "当前服务商权限无法查询原票，请在税务平台核对原申请。",
   invoice_provider_unavailable: "平台开票状态需要核对，请联系平台管理员处理并保留原申请。",
   fapiao_service_expired: "开票服务有效期正在核对，请联系平台管理员处理。",
   fapiao_code_429: "数电平台限制了查询频率（429）。本页将在限制解除后自动核验，请勿重复提交验证码。",
@@ -63,6 +67,10 @@ const MAX_INVOICE_ATTEMPTS = 5;
 const MAX_EMAIL_BYTES = 214;
 const INVOICE_POLL_INTERVAL_MS = 5_000;
 const PENDING_INVOICE_STATUSES = new Set(["PENDING", "PROCESSING", "UNKNOWN", "REVERSING"]);
+const REVIEW_CODES = new Set(["invoice_sales_empty", "invoice_reconcile_required", "fapiao_sales_empty", "fapiao_sales_manual", "fapiao_sales_denied"]);
+function needsReview(invoice: TaxInvoice) {
+  return invoice.status === "UNKNOWN" && REVIEW_CODES.has(invoice.errorCode ?? "");
+}
 const errors: Record<string, string> = {
   invoice_not_configured: "平台开票服务尚未配置，请联系管理员。",
   invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理。",
@@ -116,7 +124,7 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
   const invoices = useQuery({
     queryKey: ["merchant-console", merchantId, "tax-invoices", page],
     queryFn: ({ signal }) => merchantRequest<{ invoices: TaxInvoice[]; hasNext: boolean }>("tax-invoices", { merchantId, page: String(page) }, signal), retry: false,
-    refetchInterval: query => session.data?.enabled && query.state.data?.invoices.some(invoice => PENDING_INVOICE_STATUSES.has(invoice.status))
+    refetchInterval: query => session.data?.enabled && query.state.data?.invoices.some(invoice => PENDING_INVOICE_STATUSES.has(invoice.status) && !needsReview(invoice))
       ? INVOICE_POLL_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
   });
@@ -373,10 +381,12 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
   });
   function refreshInvoice() { refresh.mutate(); }
   function readFiles() { files.mutate(); }
+  const problem = invoice.errorCode && (providerProblems[invoice.errorCode] ??
+    (canReconcile && /^fapiao_code_\d+$/.test(invoice.errorCode) ? `服务商返回码 ${invoice.errorCode.slice(12)}，请核对原申请。` : null));
   return <li className="space-y-3 py-5">
-    <div className="flex flex-wrap justify-between gap-3"><div className="min-w-0"><p className="break-all font-medium">{invoice.title}</p><p className="mt-1 break-all text-xs text-muted-foreground">订单 {invoice.tradeNo}</p><p className="mt-1 text-xs text-muted-foreground">{dateText(invoice.createdAt)}</p></div><div className="text-right"><p className="font-semibold tabular-nums">¥ {centsText(invoice.amountCents)}</p><p className="mt-1 text-sm">{statuses[invoice.status] ?? "待核实"}</p></div></div>
+    <div className="flex flex-wrap justify-between gap-3"><div className="min-w-0"><p className="break-all font-medium">{invoice.title}</p><p className="mt-1 break-all text-xs text-muted-foreground">订单 {invoice.tradeNo}</p><p className="mt-1 text-xs text-muted-foreground">{dateText(invoice.createdAt)}</p></div><div className="text-right"><p className="font-semibold tabular-nums">¥ {centsText(invoice.amountCents)}</p><p className="mt-1 text-sm">{needsReview(invoice) ? "待人工核对" : statuses[invoice.status] ?? "待核实"}</p></div></div>
     {invoice.invoiceNo && <p className="break-all text-xs text-muted-foreground">发票号码 {invoice.invoiceNo}</p>}
-    {invoice.errorCode && providerProblems[invoice.errorCode] && <p role="status" className="text-sm leading-6 text-muted-foreground">{invoice.errorCode.startsWith("fapiao_") ? "平台开票申请状态需要核对，请联系平台管理员处理；请勿重复申请。" : providerProblems[invoice.errorCode]}</p>}
+    {problem && <p role="status" className="text-sm leading-6 text-muted-foreground">{problem}</p>}
     <p className="text-xs text-muted-foreground">第 {invoice.attempt} / {MAX_INVOICE_ATTEMPTS} 次申请</p>
     {invoice.status === "FAILED" && <p className="text-sm leading-6 text-muted-foreground">{invoice.attempt >= MAX_INVOICE_ATTEMPTS
       ? "该订单已达到 5 次申请上限，请联系管理员核查失败原因。"

@@ -22,6 +22,7 @@ export function recordInvoiceObservationSql(sql: DatabaseSync, row: InvoiceRow, 
   sql.prepare(`UPDATE ${invoiceTable(current)} SET status=?,invoice_no=?,error_code=?,updated_at=? WHERE invoice_id=? AND merchant_id=?`)
     .run(status, observation.invoiceNo ?? current.invoice_no, observation.errorCode ?? null, observedAt, row.invoice_id, row.merchant_id);
   appendAuditEvent(sql, { occurredAt: observedAt, actorType: "SYSTEM", actorId: "invoice-provider", action: "invoice.observed", outcome: "SUCCESS",
-    subjectType: "tax_invoice", subjectId: row.invoice_id, details: { merchantId: row.merchant_id, status } });
+    subjectType: "tax_invoice", subjectId: row.invoice_id, details: { merchantId: row.merchant_id, status,
+      ...(observation.errorCode?.startsWith("fapiao_") ? { providerCode: observation.errorCode } : {}) } });
   return publicInvoice(invoiceRow(sql, row.invoice_id, row.merchant_id));
 }

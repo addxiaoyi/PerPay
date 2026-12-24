@@ -19,6 +19,8 @@ const PATHS = {
   faceImage: "/v5/enterprise/getFaceImg",
   faceState: "/v5/enterprise/getFaceState",
   issue: "/v5/enterprise/blueTicket",
+  salesDetails: "/v5/enterprise/queryMx",
+  salesList: "/v5/enterprise/queryRepair",
   details: "/v5/enterprise/retMsg",
   files: "/v5/enterprise/pdfOfdXml",
 } as const;
@@ -56,6 +58,23 @@ export function faPiaoSignature(method: string, path: string, nonce: string, tim
 export function faPiaoFields(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new FaPiaoError("invalid_response", "UNKNOWN");
   return value as Record<string, unknown>;
+}
+
+// Match the provider SDK's nested field names for blue invoice lines.
+function invoiceForm(fields: Record<string, unknown>): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "fyxm" && Array.isArray(value)) {
+      value.forEach((line, index) => {
+        for (const [field, entry] of Object.entries(faPiaoFields(line))) {
+          form.append(`fyxm[${index}][${field}]`, String(entry));
+        }
+      });
+    } else if (value !== undefined && value !== null) {
+      form.append(key, String(value));
+    }
+  }
+  return form;
 }
 
 export function createFaPiaoClient(options: {
@@ -133,17 +152,18 @@ export function createFaPiaoClient(options: {
     if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new FaPiaoError("invalid_clock", "NOT_SUBMITTED");
     const nonce = randomBytes(10).toString("hex"), seconds = String(Math.floor(timestamp / 1000));
     const rawBody = JSON.stringify(body);
+    const multipart = isIssue || path === PATHS.salesDetails || path === PATHS.salesList;
     if (Buffer.byteLength(rawBody, "utf8") > 256 * 1024) throw new FaPiaoError("request_too_large", "NOT_SUBMITTED");
     try {
       const response = await transport(`${ORIGIN}${path}`, {
         method: "POST", redirect: "error", cache: "no-store",
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
         headers: {
-          "Content-Type": "application/json", Accept: "application/json", AppKey: credentials.appKey,
+          ...(multipart ? {} : { "Content-Type": "application/json" }), Accept: "application/json", AppKey: credentials.appKey,
           TimeStamp: seconds, RandomString: nonce,
           Sign: faPiaoSignature("POST", path, nonce, seconds, credentials.appKey, credentials.appSecret),
           ...(authorization ? { Authorization: authorization } : {}),
-        }, body: rawBody,
+        }, body: multipart ? invoiceForm(body) : rawBody,
       });
       if (!response.ok) throw new Error("upstream HTTP failure");
       const limit = path === PATHS.signIn ? 256 * 1024 : MAX_REPLY_BYTES;
@@ -281,6 +301,15 @@ export function createFaPiaoClient(options: {
     async issueBlue(body: Record<string, unknown>) {
       if (!options.allowIssue) throw new FaPiaoError("issuance_disabled", "NOT_SUBMITTED");
       return authenticated(PATHS.issue, body);
+    },
+    async salesInvoice(applicationNo: string, signal?: AbortSignal) {
+      return authenticated(PATHS.salesDetails, { nsrsbh: credentials.sellerTaxId, fpqqlsh: applicationNo }, signal);
+    },
+    async salesByBuyer(day: string, title: string, signal?: AbortSignal) {
+      return authenticated(PATHS.salesList, {
+        nsrsbh: credentials.sellerTaxId, qqsj: day, zzsj: day, fplxdm: "82",
+        ghdwmc: title, sflzfp: "Y", page: 1, size: 1, count: 1,
+      }, signal);
     },
     async invoiceDetails(invoiceNo: string, signal?: AbortSignal) {
       return authenticated(PATHS.details, { nsrsbh: credentials.sellerTaxId, fphm: invoiceNo, sqyy: "2" }, signal);

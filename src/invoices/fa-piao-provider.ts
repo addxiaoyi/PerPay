@@ -47,6 +47,36 @@ export function createFaPiaoInvoiceProvider(options: {
       throw new FaPiaoError("invoice_identity_mismatch", "UNKNOWN");
     return { status: "ISSUED", invoiceNo: number };
   }
+  async function recoverReceipt(request: InvoiceIssue, signal?: AbortSignal): Promise<InvoiceObservation> {
+    if (request.kind === "platform-fee" || !request.createdAt) {
+      return { status: "UNKNOWN", errorCode: "fapiao_reconcile_required" };
+    }
+    const reply = await client.salesInvoice(request.applicationNo, signal);
+    if (reply.code === 403) {
+      // The basic plan supports a daily sales count. It cannot prove the
+      // identity of a receipt or authorize another issuance, even at zero.
+      const day = new Date(request.createdAt + 8 * 60 * 60_000).toISOString().slice(0, 10).replaceAll("-", "");
+      const sales = await client.salesByBuyer(day, request.buyer.title, signal);
+      if (sales.code === 403) return { status: "UNKNOWN", errorCode: "fapiao_sales_denied" };
+      if (sales.code === 999 && sales.fields.msg === "无指定时间段发票" && sales.fields.total === 0)
+        return { status: "UNKNOWN", errorCode: "fapiao_sales_empty" };
+      if (sales.code !== 200) return { status: "UNKNOWN", errorCode: providerError(sales.code, sales.fields) };
+      const count = faPiaoFields(sales.fields.data).count;
+      return { status: "UNKNOWN", errorCode: count === 0 ? "fapiao_sales_empty" : "fapiao_sales_manual" };
+    }
+    if (reply.code !== 200) return { status: "UNKNOWN", errorCode: providerError(reply.code, reply.fields) };
+    const sales = faPiaoFields(reply.fields.data);
+    const number = sales.fphm;
+    if (!invoiceNumber(number) || sales.fpqqlsh !== request.applicationNo || sales.fpzt !== "00" ||
+        sales.hczt || sales.yfphm || sales.zfrq || String(sales.fplxdm) !== "82" ||
+        sales.xhdwdm !== request.profile.sellerTaxId || sales.ghdwmc !== request.buyer.title ||
+        String(sales.ghdwdm ?? "").trim() !== request.buyer.taxId || decimalCents(sales.jshj) !== BigInt(request.amountCents)) {
+      return { status: "UNKNOWN", errorCode: "fapiao_sales_manual" };
+    }
+    const verified = await verify(request, number, signal);
+    if (verified.status === "ISSUED") options.receipts.save(request.requestNo, number);
+    return verified;
+  }
   return {
     kind: "fa-piao",
     ...(options.taxLoginOptions ? { taxLogin: createTaxLogin({ ...options.taxLoginOptions,
@@ -111,7 +141,7 @@ export function createFaPiaoInvoiceProvider(options: {
     async query(request, signal) {
       requireBinding(request);
       const number = options.receipts.load(request.requestNo) ?? request.invoiceNo;
-      if (!number) return { status: "UNKNOWN", errorCode: "fapiao_reconcile_required" };
+      if (!number) return recoverReceipt(request, signal);
       if (!invoiceNumber(number)) throw new FaPiaoError("invalid_invoice_number", "UNKNOWN");
       return verify(request, number, signal);
     },

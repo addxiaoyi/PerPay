@@ -12,6 +12,9 @@ const providerErrors: Readonly<Record<string, string>> = {
   fapiao_face_required: "invoice_not_authorized",
   fapiao_authorization_expired: "invoice_not_authorized",
   fapiao_reconcile_required: "invoice_reconcile_required",
+  fapiao_sales_empty: "invoice_sales_empty",
+  fapiao_sales_manual: "invoice_reconcile_required",
+  fapiao_sales_denied: "invoice_reconcile_required",
 };
 const providerMessages: Readonly<Record<string, string>> = {
   invoice_permanent_access: "本商户已获永久开票资格，无需购买年服务。",

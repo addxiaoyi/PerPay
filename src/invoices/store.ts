@@ -53,6 +53,7 @@ export function claimInvoiceQuery(database: InvoiceDatabase, now: number, minimu
   return database.write(sql => {
     const oldest = sql.prepare(`SELECT invoice_id,merchant_id,updated_at,'customer' kind FROM epay_tax_invoice_requests
       WHERE status IN ('UNKNOWN','PROCESSING','REVERSING') AND updated_at<=?
+      AND NOT (status='UNKNOWN' AND COALESCE(error_code,'') IN ('fapiao_sales_empty','fapiao_sales_manual','fapiao_sales_denied'))
       UNION ALL SELECT invoice_id,merchant_id,updated_at,'platform-fee' kind FROM epay_fee_invoice_requests
       WHERE status IN ('UNKNOWN','PROCESSING','REVERSING') AND updated_at<=?
       ORDER BY updated_at,invoice_id LIMIT 1`).get(now - minimumAge, now - minimumAge);
@@ -74,7 +75,7 @@ export function invoiceIssue(row: InvoiceRow): InvoiceIssue {
   const snapshot: unknown = JSON.parse(row.profile_json);
   const { expectedVersion: _version, enabled: _enabled, ...profile } = invoiceProfileInput.parse({ ...(snapshot as Record<string, unknown>), expectedVersion: 0, enabled: true });
   return { requestNo: row.request_no, applicationNo: row.application_no, merchantId: row.merchant_id, tradeNo: row.trade_no, amountCents: row.amount_cents,
-    ...(row.kind ? { kind: row.kind } : {}),
+    createdAt: row.created_at, ...(row.kind ? { kind: row.kind } : {}),
     paymentType: row.payment_type, providerTradeNo: row.provider_trade_no, ...(row.invoice_no ? { invoiceNo: row.invoice_no } : {}),
     profile, buyer: { type: row.buyer_type, title: row.title, taxId: row.tax_id, email: row.email } };
 }
