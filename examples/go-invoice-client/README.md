@@ -63,7 +63,6 @@ go test ./...
 go vet ./...
 ```
 
-The public nginx deployment must explicitly route
-`/pay/epay/tax-invoices/{applications,query,files}` to PerPay. The production
-configuration inspected on 2026-11-21 still sends the unmatched `/pay/` prefix to
-the legacy service; this client has not been enabled against production.
+Route both the signed API operations and the browser's `GET /pay/epay/tax-invoices/files/<token>`
+to the same PerPay instance. Use the [invoice proxy configuration](../../scripts/cutover-proxy.py)
+and request a fresh file link for each download. The link expires after two minutes.

@@ -6,10 +6,10 @@ WORKSPACE_PATHS = ['/pay/', '/pay/merchant', '/pay/admin', '/pay/admin/', '/pay/
 LEGACY_CALLBACKS = ['/pay/api/pay/alipay/notify', '/pay/api/pay/wechat/notify', '/pay/notify.php']
 
 
-def proxy(location, target, admission=False, open_orders=False):
+def proxy(location, target, admission=False, open_orders=False, body_limit='1m', timeout='20s'):
     closed = '    return 503 \'{"ok":false,"code":"payment_maintenance"}\';\n' if admission and not open_orders else ''
     return ('location ' + location + ' {\n' + closed +
-            '    client_max_body_size 1m;\n'
+            '    client_max_body_size ' + body_limit + ';\n'
             '    proxy_pass ' + target + ';\n'
             '    proxy_http_version 1.1;\n'
             '    proxy_set_header Host $host;\n'
@@ -17,9 +17,44 @@ def proxy(location, target, admission=False, open_orders=False):
             '    proxy_set_header X-Forwarded-For $remote_addr;\n'
             '    proxy_set_header Connection "";\n'
             '    proxy_next_upstream off;\n'
-            '    proxy_read_timeout 20s;\n'
+            '    proxy_read_timeout ' + timeout + ';\n'
             '    proxy_cache off;\n'
             '    add_header Cache-Control "no-store" always;\n}\n')
+
+
+def invoice_proxy():
+    """Keep signed API operations and browser downloads on the same PerPay process."""
+    upstream = 'http://127.0.0.1:16191'
+    prefix = '/pay/epay/tax-invoices/'
+    endpoints = ['applications', 'query', 'files', 'readiness', 'subscription', 'subscription/purchase', 'refresh']
+    routes = []
+    for endpoint in endpoints:
+        if endpoint == 'files':
+            # The token belongs to the issuing process and expires after two minutes.
+            # Never write it to access logs or cache the tax authority redirect.
+            routes.append('''location ^~ /pay/epay/tax-invoices/files/ {
+    limit_except GET { deny all; }
+    access_log off;
+    proxy_pass %s;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Connection "";
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    proxy_next_upstream off;
+    proxy_read_timeout 60s;
+    proxy_cache off;
+    proxy_redirect off;
+    proxy_intercept_errors on;
+    error_page 404 =302 https://api.star-mc.top/invoice-center;
+    add_header Cache-Control "private, no-store" always;
+    add_header Referrer-Policy "no-referrer" always;
+}
+''' % upstream)
+        routes.append(proxy('= ' + prefix + endpoint, upstream, body_limit='8k', timeout='60s'))
+    return ''.join(routes)
 
 
 def replace_exact(source, path, replacement):
@@ -80,4 +115,5 @@ def render(epay, workspace, open_orders, separate_portals=False):
     if not all(callback in epay for callback in previous_callbacks):
         raise RuntimeError('legacy callback was changed')
     return {'epay.conf': epay, 'perpay-candidate-workspace.conf': workspace,
-            'perpay-maintenance-main.conf': main, 'perpay-cutover-entry.conf': additional}
+            'perpay-maintenance-main.conf': main, 'perpay-cutover-entry.conf': additional,
+            'perpay-tax-invoices.conf': invoice_proxy()}

@@ -64,7 +64,9 @@ HTTP 202 表示受理，对应“处理中”，不是已开票。查询必须�
 
 - `/applications`：`{operation:"starpay.invoice.create.v1",merchantId,application:{requestId,tradeNo,buyerType,title,taxId,email}}`。`requestId` 为业务服务器持久保存的 16–80 位唯一请求标识；`tradeNo` 是平台订单号。禁止传金额、税率或销方覆盖参数。
 - `/query`：`{operation:"starpay.invoice.query.v1",merchantId,invoiceId}`。只读本地状态，由后台同步微信结果；建议调用方每 30 秒查询，达到终态即停止。
-- `/files`：`{operation:"starpay.invoice.files.v1",merchantId,invoiceId}`。已开票并再次核实有效后返回临时文件 URL。
+- `/files`：`{operation:"starpay.invoice.files.v1",merchantId,invoiceId}`。核验原票后返回有效期两分钟的临时链接，每次下载重新获取。
+
+StarPAY 的 [Nginx 配置生成脚本](../scripts/cutover-proxy.py) 将签名请求 `POST /pay/epay/tax-invoices/files` 和浏览器下载 `GET /pay/epay/tax-invoices/files/<token>` 转到同一个 PerPay 实例。下载路径关闭访问日志和缓存。凭据失效或服务重启后，浏览器回到中转站开票中心重新获取链接。
 
 签名头为 `x-lightpay-api-id`、`x-lightpay-timestamp`（Unix 秒）和 `x-lightpay-signature`。签名计算 `sha256=` 加 `HMAC-SHA256(secret, timestamp + "\n" + 原始JSON正文)` 的小写十六进制值。服务端只接受前后 5 分钟以内的时间戳，且通过本机 identity bridge 校验当前商户绑定。
 
