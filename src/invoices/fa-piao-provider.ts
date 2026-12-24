@@ -29,6 +29,27 @@ export function invoiceAmounts(amountCents: number, taxRateBps: number) {
   return { net: money(gross - tax), tax: money(tax), gross: money(gross), rate: String(taxRateBps / 10_000) };
 }
 
+// The seller stores the service name separately from the official queryTax short name.
+function invoiceLineName(profile: InvoiceProfile): string {
+  if (profile.taxCode === "3040205000000000000" && !profile.itemName.startsWith("*"))
+    return `*生产生活服务*${profile.itemName}`;
+  return profile.itemName;
+}
+
+// Only retain diagnostic terms. Provider messages can echo a full submitted invoice.
+function issueDiagnostic(fields: FaPiaoReply["fields"], request: InvoiceIssue, credentials: FaPiaoCredentials) {
+  const text = [fields.msg, fields.data, fields.message].filter(value => typeof value === "string").join(" ");
+  const privateValues = [credentials.sellerName, credentials.sellerAddressPhone, credentials.sellerBankAccount,
+    request.buyer.title, request.buyer.taxId, request.buyer.email];
+  let reason = text;
+  for (const value of privateValues) {
+    if (value) reason = reason.replaceAll(value, " ");
+  }
+  const fieldNames = reason.match(/\b(?:fpqqlsh|fyxm|spmc|spbm|ghdwmc|ghdwsbh|gfzrrbs|xhdwsbh|xhdwmc|xhdwdzdh|xhdwyhzh|slsm|zsfs|hsbz|sl|se|je|hjse|hjje|jshj|dj|spsl|dw|kpr)\b/gi);
+  const detail = reason.replace(/[^\u4e00-\u9fff，。：；、！*%]+/g, " ").trim().slice(0, 160);
+  return [detail, ...new Set(fieldNames ?? [])].join(" ");
+}
+
 export function matchesFaPiaoSeller(profile: InvoiceProfile, credentials: FaPiaoCredentials): boolean {
   return profile.provider === "fa-piao" && profile.subMchId === credentials.accountId && profile.sellerTaxId === credentials.sellerTaxId
     && profile.sellerName === credentials.sellerName && profile.billingPersonId === credentials.username;
@@ -176,12 +197,17 @@ export function createFaPiaoInvoiceProvider(options: {
       const reply = await client.issueBlue({
         fpqqlsh: request.applicationNo, fplxdm: "82", kplx: "0", xhdwsbh: credentials.sellerTaxId,
         xhdwmc: credentials.sellerName, xhdwdzdh: credentials.sellerAddressPhone, xhdwyhzh: credentials.sellerBankAccount,
-        ghdwmc: request.buyer.title, ghdwsbh: request.buyer.taxId, gfzrrbs: request.buyer.type === "INDIVIDUAL" ? "Y" : "N",
+        ghdwmc: request.buyer.title, ...(request.buyer.taxId ? { ghdwsbh: request.buyer.taxId } : {}),
+        gfzrrbs: request.buyer.type === "INDIVIDUAL" ? "Y" : "N",
         zsfs: "0", hjje: amount.net, hjse: amount.tax, jshj: amount.gross,
         ...(request.kind === "platform-fee" && request.profile.taxRateBps === 300 ? { slsm: "2" } : {}),
-        fyxm: [{ fphxz: "0", spmc: request.profile.itemName, spbm: request.profile.taxCode, je: amount.net, se: amount.tax, sl: amount.rate, hsbz: "0" }],
+        fyxm: [{ fphxz: "0", spmc: invoiceLineName(request.profile), spbm: request.profile.taxCode,
+          dw: "项", spsl: "1", dj: amount.net, je: amount.net, se: amount.tax, sl: amount.rate, hsbz: "0" }],
       });
-      if (reply.code !== 200) return { status: "UNKNOWN", errorCode: providerError(reply.code, reply.fields) };
+      if (reply.code !== 200) {
+        console.warn("invoice_issue_result", reply.code, issueDiagnostic(reply.fields, request, credentials));
+        return { status: "UNKNOWN", errorCode: providerError(reply.code, reply.fields) };
+      }
       const receipt = faPiaoFields(reply.fields.data).Fphm;
       if (!invoiceNumber(receipt)) return { status: "UNKNOWN", errorCode: "fapiao_reconcile_required" };
       // Keep the number before checking its identity; a failed check can be recovered after a restart.
