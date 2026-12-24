@@ -52,7 +52,7 @@ export function createFaPiaoRuntime(options: {
         ON m.merchant_id=b.epay_merchant_id AND m.enabled=1 WHERE b.main_merchant_id=? AND b.epay_merchant_id=?`)
         .get(merchantId, epayMerchantId);
       const profile = storedProfile(sql, epayMerchantId);
-      if (!merchant || !profile?.enabled || !profile.authorized || !matchesFaPiaoSeller(profile, credentials)) return false;
+      if (!merchant || !profile?.enabled || !matchesFaPiaoSeller(profile, credentials)) return false;
       return options.permanentInvoiceMerchantIds?.includes(merchantId) ||
         (options.globalIssuanceEnabled === true && readInvoiceSubscription(sql, epayMerchantId, clock()).active);
     });

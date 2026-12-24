@@ -68,7 +68,8 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
     if (challenge?.merchantId === merchant.merchantId) challenge = undefined;
   }
 
-  async function login(access: InvoiceAccess, profile: InvoiceProfile, body: unknown): Promise<LoginReply> {
+  async function login(access: InvoiceAccess, profile: InvoiceProfile, body: unknown,
+    checkAuthorization: () => Promise<boolean>): Promise<LoginReply> {
     const parsed = inputSchema.safeParse(body);
     if (!parsed.success) throw new InvoiceError("invoice_login_invalid", 400, "invalid login input");
     if (access.role !== "admin" || !access.userId || !matches(profile) || !eligible(access))
@@ -95,7 +96,10 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       const first = !input.challenge && !input.sms;
       if (first) {
         const before = await client.checkLogin(undefined, true);
-        if (before.code === 200) return { status: "AUTHORIZED" };
+        if (before.code === 200) {
+          challenge = undefined;
+          return { status: await checkAuthorization() ? "AUTHORIZED" : "FAILED" };
+        }
         if (before.code === 430) return { status: "FACE_REQUIRED" };
         if (before.code !== 420 || !eligible(access)) return { status: "FAILED" };
         nextStart = clock() + RESEND_MS;
@@ -108,7 +112,10 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       const reply = await client.signIn(password, input.method === "qr"
         ? { ewmlx: "10", ...(input.challenge && pending?.qrId ? { ewmid: pending.qrId } : {}) }
         : input.sms ? { sms: input.sms } : {});
-      if (reply.code === 430) return { status: "FACE_REQUIRED" };
+      if (reply.code === 430) {
+        challenge = undefined;
+        return { status: "FACE_REQUIRED" };
+      }
       if (first && input.method === "qr" && reply.code === 310) {
         const qr = qrResponse.safeParse(reply.fields.data);
         if (!qr.success) return { status: "FAILED" };
@@ -121,18 +128,24 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
           merchantId: access.merchantId, userId: access.userId };
         return { status: "SMS_REQUIRED", challenge: challenge.id };
       }
-      if (input.method === "qr" && !first && reply.code === 310) return { status: "PENDING" };
-      if (reply.code !== 200) return { status: "FAILED" };
-      // A provider acknowledgement alone cannot enable the merchant's application form.
-      const after = await client.checkLogin(undefined, true);
-      if (after.code === 430) return { status: "FACE_REQUIRED" };
-      if (after.code !== 200 || !eligible(access)) return { status: "FAILED" };
+      if (input.method === "qr" && !first && reply.code === 310) {
+        const qr = qrResponse.safeParse(reply.fields.data);
+        const waiting = typeof reply.fields.msg === "string" && /等待扫码|尚未扫码|未确认登录|等待确认/.test(reply.fields.msg);
+        if (waiting || (qr.success && qr.data.ewmid === pending?.qrId)) return { status: "PENDING" };
+      }
       challenge = undefined;
+      if (reply.code !== 200 || !eligible(access)) return { status: "FAILED" };
+      // Persist the provider's verified seller authorization before enabling renewal.
+      if (!await checkAuthorization() || !eligible(access)) return { status: "FAILED" };
       if (input.remember || (current && !input.password)) {
         store.save({ ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
           password, paused: false, smsUntil: 0 });
       }
       return { status: "AUTHORIZED" };
+    } catch (error) {
+      if (error instanceof InvoiceError && error.code === "fapiao_face_required") return { status: "FACE_REQUIRED" };
+      if (error instanceof InvoiceError && error.code === "fapiao_sms_required") return { status: "FAILED" };
+      throw error;
     } finally {
       busy = false;
     }

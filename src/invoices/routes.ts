@@ -169,7 +169,10 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const input = await body(context.req.raw);
     const profile = service.getProfile(access);
     if (!profile?.enabled) throw new InvoiceError("invoice_profile_unavailable", 409, "invoice profile is disabled");
-    const reply = await login.login(access, profile, input);
+    const reply = await login.login(access, profile, input, async () => {
+      const checked = await service.checkAuthorization(access);
+      return checked.profile.enabled && checked.profile.authorized;
+    });
     return context.json({ ok: true, data: { merchantId: access.merchantId, ...reply } });
   });
   app.post("/tax-login/disable", async context => {
