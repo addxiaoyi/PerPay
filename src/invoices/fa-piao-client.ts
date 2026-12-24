@@ -7,7 +7,7 @@ import { parseStrictJson } from "../http/strict-json.ts";
 
 const ORIGIN = "https://api.fa-piao.com";
 const TIMEOUT_MS = 10_000;
-const STATUS_REUSE_MS = 120_000;
+export const STATUS_REUSE_MS = 120_000;
 const MAX_REPLY_BYTES = 64 * 1024;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
 const TOKEN_FAILURE_TTL_MS = 60_000;

@@ -11,6 +11,7 @@ import { createInvoiceService } from "./service.ts";
 import { createInvoiceReconciliation } from "./reconciliation.ts";
 import { readInvoiceSubscription } from "./subscription.ts";
 import { createInvoiceFiles } from "./files.ts";
+import { STATUS_REUSE_MS } from "./fa-piao-client.ts";
 import { invoiceErrorCode, invoiceErrorView, invoiceProfileView, invoiceProviderView, invoiceView } from "./public-view.ts";
 
 export type InvoiceRouteOptions = MerchantMutationOptions & {
@@ -95,6 +96,9 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
   });
 
   const canPrepare = options.provider?.kind === "fa-piao";
+  // Only retain the timestamp while waiting for the provider's login status to catch up.
+  const faceConfirmations = new Map<string, number>();
+  const clock = options.clock ?? Date.now;
   const canServeInvoices = () => options.enabled;
   const canIssueFor = (merchantId: string) => options.enabled
     && (options.globalIssuanceEnabled !== false || options.permanentInvoiceMerchantIds?.includes(merchantId) === true);
@@ -124,14 +128,20 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const subscription = subscriptionRequired ? options.database.read(sql => readInvoiceSubscription(sql, access.epayMerchantId, (options.clock ?? Date.now)())) : null;
     const hasAccess = canWrite && providerConfigured && (!subscriptionRequired || subscription?.active === true);
     const current = await service.sellerReadiness(profile, hasAccess);
-    const taxLogin = canConfigure && options.provider?.taxLogin?.state(access);
+    const taxLogin = canConfigure ? options.provider?.taxLogin?.state(access) : undefined;
+    const canRequest = hasAccess && Boolean(current.profile?.enabled && current.profile.authorized);
+    if (canRequest || current.reason === "fapiao_sms_required") faceConfirmations.delete(access.merchantId);
+    const faceVerifiedAt = canConfigure ? faceConfirmations.get(access.merchantId) : undefined;
+    const faceRecheckMs = faceVerifiedAt ? Math.max(0, faceVerifiedAt + STATUS_REUSE_MS - clock()) : undefined;
+    if (faceRecheckMs === 0 && !taxLogin?.retryAfterMs) faceConfirmations.delete(access.merchantId);
     return context.json({ ok: true, data: { merchantId: access.merchantId, enabled: canWrite, providerConfigured,
       ...(taxLogin ? { taxLogin } : {}),
       providerKind: invoiceProviderView(options.provider?.kind, access.role), profile: invoiceProfileView(current.profile, access.role),
       authorizationIssue: invoiceErrorCode(current.reason, access.role),
       platformFeesConfigured: Boolean(options.provider?.platformFees),
       permanentInvoiceAccess, subscriptionRequired, subscription,
-      canConfigure, canReconcile, canRequest: hasAccess && Boolean(current.profile?.enabled && current.profile.authorized),
+      canConfigure, canReconcile, canRequest, faceVerifiedAt,
+      faceRecheckMs,
       csrfToken: canWrite || canConfigure || canReconcile ? auth.issue(cookie, access) : null } });
   });
   app.get("/", async context => {
@@ -190,6 +200,7 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     if (!options.provider?.startFaceAuth) unavailable();
     try {
       const session = await options.provider.startFaceAuth();
+      faceConfirmations.delete(access.merchantId);
       const qrImage = session.source === "grsds" && session.qrData.startsWith("data:image/")
         ? session.qrData : await QRCode.toDataURL(session.qrData, { errorCorrectionLevel: "M", margin: 2, width: 320 });
       return context.json({ ok: true, data: { merchantId: access.merchantId, rzid: session.rzid, source: session.source, qrImage } });
@@ -206,8 +217,15 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const input = faceAuthStatusInput.parse(await body(context.req.raw));
     try {
       const status = await options.provider.checkFaceAuth(input.rzid);
-      const authorization = status.status === "AUTHORIZED" ? await service.checkAuthorization(access) : undefined;
-      return context.json({ ok: true, data: { merchantId: access.merchantId, ...status, ...(authorization ? { profile: authorization.profile } : {}) } });
+      if (status.status !== "AUTHORIZED") return context.json({ ok: true, data: { merchantId: access.merchantId, ...status } });
+      const authorization = await service.checkAuthorization(access).catch(error => {
+        if (error instanceof InvoiceError && ["fapiao_code_429", "fapiao_face_required", "invoice_provider_unavailable"].includes(error.code)) {
+          faceConfirmations.set(access.merchantId, clock());
+        }
+        throw error;
+      });
+      faceConfirmations.delete(access.merchantId);
+      return context.json({ ok: true, data: { merchantId: access.merchantId, ...status, profile: authorization.profile } });
     } catch (error) {
       if (error instanceof InvoiceError) throw error;
       if (error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string")

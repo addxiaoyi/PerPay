@@ -61,7 +61,8 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
   function state(merchant: Merchant) {
     const saved = store.read();
     const autoRenew = Boolean(saved && bound(saved, merchant));
-    return { autoRenew, smsPending: autoRenew && (saved?.smsUntil ?? 0) > clock(), retryAfterMs: client.retryAfterMs() };
+    return { autoRenew, paused: autoRenew && saved?.paused === true,
+      smsPending: autoRenew && (saved?.smsUntil ?? 0) > clock(), retryAfterMs: client.retryAfterMs() };
   }
 
   function disable(merchant: Merchant) {
@@ -130,8 +131,13 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
         challenge = undefined;
         throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
       }
+      const remember = input.remember || (current && !input.password);
+      const renewal = { ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
+        password, smsUntil: 0 };
       if (reply.code === 430) {
         challenge = undefined;
+        // Preserve the administrator's opt-in across the SMS/QR to face verification transition.
+        if (!first && remember && eligible(access)) store.save({ ...renewal, paused: true });
         return { status: "FACE_REQUIRED" };
       }
       if (first && input.method === "qr" && reply.code === 310) {
@@ -153,9 +159,6 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       }
       challenge = undefined;
       if (reply.code !== 200 || !eligible(access)) return { status: "FAILED" };
-      const remember = input.remember || (current && !input.password);
-      const renewal = { ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
-        password, smsUntil: 0 };
       // A successful second step returns a login ID. Keep renewal paused until the seller is verified.
       if (remember && !first && typeof reply.fields.data === "string" && reply.fields.data.length > 0)
         store.save({ ...renewal, paused: true });

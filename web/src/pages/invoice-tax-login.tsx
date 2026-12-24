@@ -219,7 +219,9 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
       </div>
     </form>}
     {autoRenew && <div className="flex flex-wrap items-center gap-3">
-      <span className="text-sm">已启用加密保存和自动续登，每 15 分钟检查一次登录状态。</span>
+      <span className="text-sm">{session.taxLogin?.paused
+        ? "密码已加密保存。自动续登已暂停，每 15 分钟检查一次，确认登录有效后恢复。"
+        : "已启用加密保存和自动续登，每 15 分钟检查一次登录状态。"}</span>
       <Button type="button" variant="outline" disabled={!!busy} onClick={() => void submit("disable")}>
         {busy === "disable" ? "正在关闭…" : "关闭续登并删除已保存密码"}
       </Button>
