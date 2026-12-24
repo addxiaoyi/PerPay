@@ -53,7 +53,7 @@ export function claimInvoiceQuery(database: InvoiceDatabase, now: number, minimu
   return database.write(sql => {
     const oldest = sql.prepare(`SELECT invoice_id,merchant_id,updated_at,'customer' kind FROM epay_tax_invoice_requests
       WHERE status IN ('UNKNOWN','PROCESSING','REVERSING') AND updated_at<=?
-      AND NOT (status='UNKNOWN' AND COALESCE(error_code,'') IN ('fapiao_sales_empty','fapiao_sales_manual','fapiao_sales_denied'))
+      AND NOT (status='UNKNOWN' AND COALESCE(error_code,'') IN ('fapiao_sales_empty','fapiao_sales_manual','fapiao_sales_denied','fapiao_no_match'))
       UNION ALL SELECT invoice_id,merchant_id,updated_at,'platform-fee' kind FROM epay_fee_invoice_requests
       WHERE status IN ('UNKNOWN','PROCESSING','REVERSING') AND updated_at<=?
       ORDER BY updated_at,invoice_id LIMIT 1`).get(now - minimumAge, now - minimumAge);

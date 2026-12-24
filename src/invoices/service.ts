@@ -5,7 +5,8 @@ import { readConfirmedOrder } from "../epay-compat/confirmed-order.ts";
 import { InvoiceError, invoiceHttpsUrl, invoiceProfileInput, invoiceRequestInput, invoiceTime, parseInvoiceObservation, verifiedAuthorization,
   type InvoiceAccess, type InvoiceDatabase, type InvoiceObservation, type InvoiceProfile, type InvoiceProvider, type StoredInvoiceProfile } from "./model.ts";
 import { invoiceIssue, invoiceRow, latestInvoice, publicInvoice, requireInvoiceAccess, requireInvoiceWriter, storedProfile, type InvoiceRow } from "./store.ts";
-import { recordInvoiceObservation } from "./observations.ts";
+import { recordInvoiceObservation, recordInvoiceObservationSql } from "./observations.ts";
+import { savedReceipt } from "./receipts.ts";
 import { isBalanceTopup } from "../epay-compat/topup-kind.ts";
 import { readInvoiceSubscription } from "./subscription.ts";
 
@@ -88,7 +89,41 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     return recordInvoiceObservation(database, row, observation, now());
   }
 
+  function retryCandidate(sql: DatabaseSync, access: InvoiceAccess, id: string, applicationNo: string) {
+    requireInvoiceAccess(sql, access, true);
+    const row = invoiceRow(sql, id, access.epayMerchantId);
+    if (row.kind || row.application_no !== applicationNo || row.status !== "UNKNOWN" || row.invoice_no ||
+        !["fapiao_sales_empty", "fapiao_no_match"].includes(row.error_code ?? "") ||
+        latestInvoice(sql, row.merchant_id, row.trade_no)?.invoice_id !== id || savedReceipt(sql, row.request_no))
+      throw new InvoiceError("invoice_retry_unconfirmed", 409, "original request changed or has a receipt");
+    if (row.attempt >= MAX_INVOICE_ATTEMPTS) throw new InvoiceError("invoice_retry_limit", 409, "invoice retry limit reached");
+    const profile = storedProfile(sql, access.epayMerchantId);
+    if (!profile?.enabled || !profile.authorized || profile.provider !== "fa-piao" ||
+        JSON.stringify(profileSnapshot(profile)) !== row.profile_json)
+      throw new InvoiceError("invoice_profile_conflict", 409, "original invoice profile changed");
+    return row;
+  }
+
+  async function reviewMissing(access: InvoiceAccess, id: string, applicationNo: string) {
+    const row = database.read(sql => retryCandidate(sql, access, id, applicationNo));
+    if (!provider.verifyUnissued || !canIssue(access)) throw new InvoiceError("invoice_disabled", 503, "review unavailable");
+    await provider.verifyUnissued(invoiceIssue(row));
+    return database.read(sql => retryCandidate(sql, access, id, applicationNo));
+  }
+
+  async function retryMissing(access: InvoiceAccess, id: string, applicationNo: string, evidenceRef: string) {
+    const row = await reviewMissing(access, id, applicationNo);
+    return reserveAndIssue(access, {
+      requestId: `reviewed-${row.invoice_id}`, tradeNo: row.trade_no, buyerType: row.buyer_type,
+      title: row.title, taxId: row.tax_id, email: row.email,
+    }, { row, evidenceRef });
+  }
+
   async function createAndIssue(access: InvoiceAccess, input: unknown) {
+    return reserveAndIssue(access, input);
+  }
+
+  async function reserveAndIssue(access: InvoiceAccess, input: unknown, review?: { row: InvoiceRow; evidenceRef: string }) {
     const command = invoiceRequestInput.parse(input);
     writeAccess(access);
     if(database.read(sql=>isBalanceTopup(sql,command.tradeNo)))throw new InvoiceError('invoice_topup_not_sale',409,'balance topup principal is not a sales invoice amount');
@@ -104,12 +139,14 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     };
     if (existing.same) return duplicate(readRow(access, String(existing.same.invoice_id)));
     const prior = existing.latest;
+    if (review && prior?.invoice_id !== review.row.invoice_id)
+      throw new InvoiceError("invoice_request_conflict", 409, "a newer attempt exists");
     if (prior) {
-      if (prior.status !== "FAILED") throw new InvoiceError("invoice_request_conflict", 409, "invoice request conflict; the previous attempt is not a confirmed failure");
+      if (!review && prior.status !== "FAILED") throw new InvoiceError("invoice_request_conflict", 409, "invoice request conflict; the previous attempt is not a confirmed failure");
       if (prior.buyer_type !== command.buyerType || prior.title !== command.title || prior.tax_id !== command.taxId || prior.email !== command.email)
         throw new InvoiceError("invoice_buyer_conflict", 409, "invoice application buyer details are immutable across retries");
       if (prior.attempt >= MAX_INVOICE_ATTEMPTS) throw new InvoiceError("invoice_retry_limit", 409, "invoice retry limit reached");
-      if (!UNSUBMITTED_ERRORS.has(prior.error_code ?? "")) {
+      if (!review && !UNSUBMITTED_ERRORS.has(prior.error_code ?? "")) {
         let observation: InvoiceObservation;
         try { observation = parseInvoiceObservation(await provider.query(invoiceIssue(prior))); }
         catch { throw new InvoiceError("invoice_provider_unavailable", 503, "previous invoice failure could not be verified"); }
@@ -129,7 +166,7 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
         .get(access.epayMerchantId, command.requestId);
       if (previous) return { duplicate: true, row: invoiceRow(sql, String(previous.invoice_id), access.epayMerchantId) };
       const latest = latestInvoice(sql, access.epayMerchantId, command.tradeNo);
-      if ((latest?.invoice_id ?? null) !== (prior?.invoice_id ?? null) || (latest && latest.status !== "FAILED"))
+      if ((latest?.invoice_id ?? null) !== (prior?.invoice_id ?? null) || (!review && latest && latest.status !== "FAILED"))
         throw new InvoiceError("invoice_request_conflict", 409, "invoice request conflict; a newer attempt exists");
       const current = storedProfile(sql, access.epayMerchantId);
       if (!current?.enabled || !current.authorized || current.version !== profile.version) throw new InvoiceError("invoice_profile_conflict", 409, "invoice profile version changed");
@@ -155,6 +192,18 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
       const id = randomUUID(), requestNo = randomUUID().replaceAll("-", ""), amount = Number(order.money_cents);
       const applicationNo = prior?.application_no ?? requestNo, attempt = (prior?.attempt ?? 0) + 1;
       if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("invalid confirmed invoice amount");
+      // Close the reviewed attempt and reserve its successor in one transaction.
+      // A conflicting receipt, refresh or refund must leave the original intact.
+      if (review) {
+        const original = retryCandidate(sql, access, review.row.invoice_id, review.row.application_no);
+        if (original.updated_at !== review.row.updated_at || original.amount_cents !== amount ||
+            original.provider_trade_no !== payment.provider_trade_no || original.payment_type !== order.type_code)
+          throw new InvoiceError("invoice_reconcile_conflict", 409, "reviewed order changed");
+        recordInvoiceObservationSql(sql, original, { status: "FAILED", errorCode: "invoice_unissued_confirmed" }, requestedAt);
+        appendAuditEvent(sql, { occurredAt: requestedAt, actorType: "ADMIN", actorId: access.userId!,
+          action: "invoice.unissued_confirmed", outcome: "SUCCESS", subjectType: "tax_invoice", subjectId: original.invoice_id,
+          details: { merchantId: original.merchant_id, evidenceRef: review.evidenceRef, nextInvoiceId: id } });
+      }
       // Persist uncertainty before the remote call; a timeout or crash must never issue a second tax invoice.
       sql.prepare(`INSERT INTO epay_tax_invoice_requests(invoice_id,request_no,application_no,attempt,request_id,merchant_id,trade_no,amount_cents,payment_type,provider_trade_no,profile_json,
         buyer_type,title,tax_id,email,requested_by,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'UNKNOWN',?,?)`)
@@ -250,7 +299,7 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
     });
   }
 
-  return { saveProfile, getProfile, sellerReadiness, checkAuthorization, invite, createAndIssue, refresh, download, list,
+  return { saveProfile, getProfile, sellerReadiness, checkAuthorization, invite, createAndIssue, reviewMissing, retryMissing, refresh, download, list,
     read: (access: InvoiceAccess, id: string) => publicInvoice(readRow(access, id)) };
 }
 export type InvoiceService = ReturnType<typeof createInvoiceService>;

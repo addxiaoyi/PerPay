@@ -52,6 +52,8 @@ const providerProblems: Record<string, string> = {
   invoice_reconcile_required: "请联系管理员核对原申请，避免重复开票。",
   invoice_sales_empty: "查询时未找到申请当日该抬头的数电普票。请联系管理员核对原申请，避免重复开票。",
   fapiao_sales_empty: "当前套餐缺少流水查询权限，按申请日和抬头查询也未发现数电普票。请核对税务平台销项记录和原申请回执。",
+  fapiao_no_match: "按原申请流水未查到发票。请核对销项记录后再决定是否重新申请。",
+  invoice_unissued_confirmed: "已核对原申请并沿用原流水发起下一次申请。请查看最新记录。",
   fapiao_sales_manual: "请在税务平台核对原流水、购方和金额，确认原票有效后再回填发票号。",
   fapiao_sales_denied: "当前服务商权限无法查询原票，请在税务平台核对原申请。",
   invoice_provider_unavailable: "平台开票状态需要核对，请联系平台管理员处理并保留原申请。",
@@ -67,11 +69,15 @@ const MAX_INVOICE_ATTEMPTS = 5;
 const MAX_EMAIL_BYTES = 214;
 const INVOICE_POLL_INTERVAL_MS = 5_000;
 const PENDING_INVOICE_STATUSES = new Set(["PENDING", "PROCESSING", "UNKNOWN", "REVERSING"]);
-const REVIEW_CODES = new Set(["invoice_sales_empty", "invoice_reconcile_required", "fapiao_sales_empty", "fapiao_sales_manual", "fapiao_sales_denied"]);
+const REVIEW_CODES = new Set(["invoice_sales_empty", "invoice_reconcile_required", "fapiao_sales_empty", "fapiao_no_match", "fapiao_sales_manual", "fapiao_sales_denied"]);
 function needsReview(invoice: TaxInvoice) {
   return invoice.status === "UNKNOWN" && REVIEW_CODES.has(invoice.errorCode ?? "");
 }
 const errors: Record<string, string> = {
+  invoice_lookup_denied: "服务商尚未开放纳税人信息或销项明细查询，请核实标准版权限。原申请已保留。",
+  invoice_taxpayer_unconfirmed: "请核对销方企业的数电资格、纳税人性质和税率。",
+  invoice_retry_unconfirmed: "原申请未出票的凭据不足，请在数电平台核对开票流水和销项记录。",
+  invoice_reconcile_conflict: "核对期间原申请发生了变化，请刷新记录。",
   invoice_not_configured: "平台开票服务尚未配置，请联系管理员。",
   invoice_not_authorized: "平台开票授权正在核对，请联系平台管理员处理。",
   invoice_service_expired: "平台开票服务有效期正在核对，请联系平台管理员处理。",
@@ -388,7 +394,7 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
     {invoice.invoiceNo && <p className="break-all text-xs text-muted-foreground">发票号码 {invoice.invoiceNo}</p>}
     {problem && <p role="status" className="text-sm leading-6 text-muted-foreground">{problem}</p>}
     <p className="text-xs text-muted-foreground">第 {invoice.attempt} / {MAX_INVOICE_ATTEMPTS} 次申请</p>
-    {invoice.status === "FAILED" && <p className="text-sm leading-6 text-muted-foreground">{invoice.attempt >= MAX_INVOICE_ATTEMPTS
+    {invoice.status === "FAILED" && invoice.errorCode !== "invoice_unissued_confirmed" && <p className="text-sm leading-6 text-muted-foreground">{invoice.attempt >= MAX_INVOICE_ATTEMPTS
       ? "该订单已达到 5 次申请上限，请联系管理员核查失败原因。"
       : "本次申请已确认失败。若该订单没有更新的申请，可保留原购方类型、抬头、税号和邮箱，使用同一订单号重新提交；税目等开票配置请联系管理员修正。"}</p>}
     <div className="flex flex-wrap gap-3">
@@ -397,8 +403,57 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
       {invoice.status === "ISSUED" && files.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={files.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">下载电子发票</a>}
     </div>
     {canReconcile && invoice.applicationNo && ["UNKNOWN", "PROCESSING"].includes(invoice.status) && <InvoiceReconciliation key={`${invoice.id}:${invoice.status}`} merchantId={merchantId} invoiceId={invoice.id} applicationNo={invoice.applicationNo} />}
+    {canReconcile && canOperate && invoice.status === "UNKNOWN" && invoice.applicationNo && invoice.attempt < MAX_INVOICE_ATTEMPTS &&
+      ["fapiao_sales_empty", "fapiao_no_match"].includes(invoice.errorCode ?? "") &&
+      <UnissuedInvoice merchantId={merchantId} invoiceId={invoice.id} applicationNo={invoice.applicationNo} />}
     {(refresh.isError || files.isError) && <p role="alert" className="text-sm text-destructive">{failureMessage(refresh.error ?? files.error!)}</p>}
   </li>;
+}
+
+type UnissuedReview = { title: string; amountCents: number; itemName: string; taxRateBps: number };
+
+function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId: string; invoiceId: string; applicationNo: string }) {
+  const client = useQueryClient();
+  const [reference, setReference] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  async function post<T>(action: "unissued" | "retry", body: unknown) {
+    const session = await invoiceSession(merchantId, "canRequest");
+    if (!session.canReconcile) throw new MerchantConsoleError(403, "forbidden");
+    return merchantRequest<T>(`tax-invoices/${encodeURIComponent(invoiceId)}/reconcile/${action}`, { merchantId }, undefined,
+      { token: session.csrfToken!, body });
+  }
+  const review = useMutation({ retry: false, mutationFn: () => post<UnissuedReview>("unissued", { applicationNo }) });
+  const retry = useMutation({
+    retry: false,
+    mutationFn: () => post("retry", { applicationNo, evidenceRef: reference.trim(), unissuedConfirmed: confirmed }),
+    onSettled: async () => {
+      setConfirmed(false);
+      review.reset();
+      await client.invalidateQueries({ queryKey: ["merchant-console", merchantId] });
+    },
+  });
+  function checkOriginal() {
+    retry.reset();
+    review.mutate();
+  }
+  function retryOriginal() { retry.mutate(); }
+  return <div className="space-y-3 text-sm">
+    {!review.data && <Button variant="outline" disabled={review.isPending || retry.isPending} onClick={checkOriginal}>
+      {review.isPending ? "正在核对…" : "核对未出票记录"}
+    </Button>}
+    {review.data && <>
+      <p>抬头 {review.data.title} · ¥ {centsText(review.data.amountCents)} · {review.data.itemName} · 税率 {review.data.taxRateBps / 100}%</p>
+      <label className="block">数电平台核对凭据<Input value={reference} maxLength={240} disabled={retry.isPending}
+        onChange={event => { setReference(event.target.value); setConfirmed(false); }} /></label>
+      <label className="flex items-start gap-2"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={retry.isPending} />
+        已核对数电平台，原申请未出票，交易内容、购方资料和税率准确。
+      </label>
+      <Button disabled={!confirmed || reference.trim().length < 6 || retry.isPending} onClick={retryOriginal}>
+        {retry.isPending ? "正在重新申请…" : "沿用原流水重新申请开票"}
+      </Button>
+    </>}
+    {(review.isError || retry.isError) && <p role="alert" className="text-destructive">{failureMessage(review.error ?? retry.error!)}</p>}
+  </div>;
 }
 
 function invoiceUrl(value: string): string {

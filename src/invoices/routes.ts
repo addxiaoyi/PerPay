@@ -53,7 +53,15 @@ const messages: Record<string, string> = {
   invoice_legacy_conflict: "订单已有历史发票或申请，请核对原记录。",
   invoice_retry_limit: "该订单已达到五次申请上限，请核查原申请及失败原因。",
   invoice_retry_unconfirmed: "尚未确认上次开票失败，请先查询原申请，暂时不能补开。",
+  invoice_lookup_denied: "服务商尚未开放纳税人信息或销项明细查询。请核实标准版权限。",
+  invoice_taxpayer_unconfirmed: "销方身份、数电资格或小规模纳税人身份未通过核验，请核对企业资料。",
 };
+
+const missingInvoice = z.object({ applicationNo: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
+const retryInvoice = missingInvoice.extend({
+  evidenceRef: z.string().trim().min(6).max(240).regex(/^[^\x00-\x1f\x7f]+$/),
+  unissuedConfirmed: z.literal(true),
+}).strict();
 
 function unavailable(): never {
   throw new InvoiceError("invoice_unconfigured", 503, "invoice provider is not configured");
@@ -246,6 +254,21 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const access = await authenticateReconcile(context.req.raw);
     const review = await reconciliation!.preview(access, context.req.param("id"), await body(context.req.raw));
     return context.json({ ok: true, data: { merchantId: access.merchantId, review } });
+  });
+  app.post("/:id/reconcile/unissued", async context => {
+    const access = await authenticateReconcile(context.req.raw);
+    const input = missingInvoice.parse(await body(context.req.raw));
+    const row = await service.reviewMissing(access, context.req.param("id"), input.applicationNo);
+    const profile = service.getProfile(access);
+    if (!profile) throw new InvoiceError("invoice_profile_unavailable", 409, "seller not found");
+    return context.json({ ok: true, data: { merchantId: access.merchantId, applicationNo: row.application_no, amountCents: row.amount_cents,
+      itemName: profile.itemName, taxRateBps: profile.taxRateBps, title: row.title } });
+  });
+  app.post("/:id/reconcile/retry", async context => {
+    const access = await authenticateReconcile(context.req.raw);
+    const input = retryInvoice.parse(await body(context.req.raw));
+    const invoice = await service.retryMissing(access, context.req.param("id"), input.applicationNo, input.evidenceRef);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, invoice: invoiceView(invoice, access.role) } });
   });
   app.post("/:id/reconcile/confirm", async context => {
     const access = await authenticateReconcile(context.req.raw);

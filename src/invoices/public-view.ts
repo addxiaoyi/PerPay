@@ -13,6 +13,7 @@ const providerErrors: Readonly<Record<string, string>> = {
   fapiao_authorization_expired: "invoice_not_authorized",
   fapiao_reconcile_required: "invoice_reconcile_required",
   fapiao_sales_empty: "invoice_sales_empty",
+  fapiao_no_match: "invoice_reconcile_required",
   fapiao_sales_manual: "invoice_reconcile_required",
   fapiao_sales_denied: "invoice_reconcile_required",
 };

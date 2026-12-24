@@ -1,5 +1,5 @@
-import { createFaPiaoClient, FaPiaoError, faPiaoFields, providerError, type FaPiaoCredentials } from "./fa-piao-client.ts";
-import type { InvoiceIssue, InvoiceObservation, InvoiceProfile, InvoiceProvider } from "./model.ts";
+import { createFaPiaoClient, FaPiaoError, faPiaoFields, providerError, type FaPiaoCredentials, type FaPiaoReply } from "./fa-piao-client.ts";
+import { InvoiceError, type InvoiceIssue, type InvoiceObservation, type InvoiceProfile, type InvoiceProvider } from "./model.ts";
 import { createTaxLogin } from "./tax-login.ts";
 
 export interface FaPiaoReceipts {
@@ -7,6 +7,19 @@ export interface FaPiaoReceipts {
   save(requestNo: string, invoiceNo: string): void;
 }
 const invoiceNumber = (value: unknown): value is string => typeof value === "string" && /^\d{20}$/.test(value);
+
+// The provider groups sales by the seller's calendar day in China.
+const salesDay = (time: number) => new Date(time + 8 * 60 * 60_000).toISOString().slice(0, 10).replaceAll("-", "");
+
+function emptySales(reply: FaPiaoReply) {
+  if (reply.code === 999) return reply.fields.msg === "无指定时间段发票" && reply.fields.total === 0;
+  return reply.code === 200 && faPiaoFields(reply.fields.data).count === 0 && (reply.fields.total ?? 0) === 0;
+}
+
+function missingApplication(code: number, fields: Record<string, unknown>): boolean {
+  return code === 999 && typeof fields.msg === "string" && /^未查询到(?:该)?发票信息[！!。]?$/.test(fields.msg.trim())
+    && (fields.total ?? 0) === 0 && (fields.data == null || fields.data === "");
+}
 
 export function invoiceAmounts(amountCents: number, taxRateBps: number) {
   if (!Number.isSafeInteger(amountCents) || amountCents < 1 || !Number.isInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > 2500)
@@ -55,15 +68,14 @@ export function createFaPiaoInvoiceProvider(options: {
     if (reply.code === 403) {
       // The basic plan supports a daily sales count. It cannot prove the
       // identity of a receipt or authorize another issuance, even at zero.
-      const day = new Date(request.createdAt + 8 * 60 * 60_000).toISOString().slice(0, 10).replaceAll("-", "");
+      const day = salesDay(request.createdAt);
       const sales = await client.salesByBuyer(day, request.buyer.title, signal);
       if (sales.code === 403) return { status: "UNKNOWN", errorCode: "fapiao_sales_denied" };
-      if (sales.code === 999 && sales.fields.msg === "无指定时间段发票" && sales.fields.total === 0)
-        return { status: "UNKNOWN", errorCode: "fapiao_sales_empty" };
+      if (emptySales(sales)) return { status: "UNKNOWN", errorCode: "fapiao_sales_empty" };
       if (sales.code !== 200) return { status: "UNKNOWN", errorCode: providerError(sales.code, sales.fields) };
-      const count = faPiaoFields(sales.fields.data).count;
-      return { status: "UNKNOWN", errorCode: count === 0 ? "fapiao_sales_empty" : "fapiao_sales_manual" };
+      return { status: "UNKNOWN", errorCode: "fapiao_sales_manual" };
     }
+    if (missingApplication(reply.code, reply.fields)) return { status: "UNKNOWN", errorCode: "fapiao_no_match" };
     if (reply.code !== 200) return { status: "UNKNOWN", errorCode: providerError(reply.code, reply.fields) };
     const sales = faPiaoFields(reply.fields.data);
     const number = sales.fphm;
@@ -85,6 +97,30 @@ export function createFaPiaoInvoiceProvider(options: {
     ...(credentials.platformFees ? { platformFees: { enabled: credentials.platformFees.enabled, validUntil: credentials.platformFees.validUntil,
       profile: { provider: "fa-piao" as const, subMchId: credentials.accountId, sellerName: credentials.sellerName, sellerTaxId: credentials.sellerTaxId,
         billingPersonId: credentials.username, itemName: credentials.platformFees.itemName, taxCode: credentials.platformFees.taxCode, taxRateBps: credentials.platformFees.taxRateBps } } } : {}),
+    async verifyUnissued(request) {
+      requireBinding(request);
+      if (!request.createdAt || request.kind || request.invoiceNo || options.receipts.load(request.requestNo))
+        throw new InvoiceError("invoice_retry_unconfirmed", 409, "invoice receipt or date conflict");
+      const seller = await client.sellerInfo();
+      if (seller.code === 403) throw new InvoiceError("invoice_lookup_denied", 403, "taxpayer lookup unavailable");
+      if (seller.code !== 200) throw new InvoiceError("invoice_provider_unavailable", 503, "taxpayer lookup failed");
+      const profile = faPiaoFields(seller.fields.data);
+      if (profile.nsrsbh !== credentials.sellerTaxId || profile.nsrmc !== credentials.sellerName || profile.qdbz !== "Y" ||
+          (request.profile.taxRateBps === 100 && String(profile.nsrxz) !== "2"))
+        throw new InvoiceError("invoice_taxpayer_unconfirmed", 409, "taxpayer eligibility unconfirmed");
+      const original = await client.salesInvoice(request.applicationNo);
+      if (original.code === 403) throw new InvoiceError("invoice_lookup_denied", 403, "application lookup unavailable");
+      if (!missingApplication(original.code, original.fields))
+        throw new InvoiceError("invoice_retry_unconfirmed", 409, "original application requires review");
+      const sales = await client.salesByBuyer(salesDay(request.createdAt), request.buyer.title);
+      if (!emptySales(sales)) throw new InvoiceError("invoice_retry_unconfirmed", 409, "sales lookup inconclusive");
+      const credit = await client.creditLine();
+      if (credit.code !== 200) throw new InvoiceError("invoice_provider_unavailable", 503, "credit lookup failed");
+      const totals = faPiaoFields(credit.fields.data);
+      if (String(totals.kjlpzs) !== "0" || decimalCents(totals.fphjje) !== 0n || decimalCents(totals.fpejse) !== 0n ||
+          decimalCents(totals.sysxed) < BigInt(request.amountCents))
+        throw new InvoiceError("invoice_retry_unconfirmed", 409, "blue invoice totals require review");
+    },
     async reviewInvoice(request, number) {
       requireBinding(request);
       if (!invoiceNumber(number)) throw new FaPiaoError("invalid_invoice_number", "UNKNOWN");

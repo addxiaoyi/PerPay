@@ -21,6 +21,8 @@ const PATHS = {
   issue: "/v5/enterprise/blueTicket",
   salesDetails: "/v5/enterprise/queryMx",
   salesList: "/v5/enterprise/queryRepair",
+  seller: "/v5/enterprise/seachNsrxx",
+  credit: "/v5/enterprise/creditLine",
   details: "/v5/enterprise/retMsg",
   files: "/v5/enterprise/pdfOfdXml",
 } as const;
@@ -152,7 +154,8 @@ export function createFaPiaoClient(options: {
     if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new FaPiaoError("invalid_clock", "NOT_SUBMITTED");
     const nonce = randomBytes(10).toString("hex"), seconds = String(Math.floor(timestamp / 1000));
     const rawBody = JSON.stringify(body);
-    const multipart = isIssue || path === PATHS.salesDetails || path === PATHS.salesList;
+    const multipart = isIssue || path === PATHS.salesDetails || path === PATHS.salesList
+      || path === PATHS.seller || path === PATHS.credit;
     if (Buffer.byteLength(rawBody, "utf8") > 256 * 1024) throw new FaPiaoError("request_too_large", "NOT_SUBMITTED");
     try {
       const response = await transport(`${ORIGIN}${path}`, {
@@ -304,6 +307,12 @@ export function createFaPiaoClient(options: {
     },
     async salesInvoice(applicationNo: string, signal?: AbortSignal) {
       return authenticated(PATHS.salesDetails, { nsrsbh: credentials.sellerTaxId, fpqqlsh: applicationNo }, signal);
+    },
+    async sellerInfo() {
+      return authenticated(PATHS.seller, { nsrsbh: credentials.sellerTaxId });
+    },
+    async creditLine() {
+      return authenticated(PATHS.credit, { nsrsbh: credentials.sellerTaxId });
     },
     async salesByBuyer(day: string, title: string, signal?: AbortSignal) {
       return authenticated(PATHS.salesList, {
