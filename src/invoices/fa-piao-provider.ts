@@ -128,7 +128,9 @@ export function createFaPiaoInvoiceProvider(options: {
       if (basic) {
         // The basic plan has no per-application lookup. Check the entire seller's
         // sales window, including any late issuance under a normalized buyer name.
-        const login = await client.checkLogin(undefined, true);
+        // Reuse the console's short-lived login check during review. The issue
+        // service performs a fresh authorization before reserving the next attempt.
+        const login = await client.loginStatus();
         if (login.code !== 200) throw new InvoiceError("invoice_not_authorized", 409, "seller session unavailable");
         const through = salesDay((options.clock ?? Date.now)());
         const window = await client.salesCount(day, through);

@@ -114,6 +114,8 @@ function failureMessage(error: Error) {
 
 async function invoiceSession(merchantId: string, capability: "canRequest" | "canConfigure" | "enabled", signal?: AbortSignal) {
   const session = await merchantRequest<TaxInvoiceSession>("tax-invoices/session", { merchantId }, signal);
+  if (capability === "canRequest" && !session.canRequest && session.authorizationIssue)
+    throw new MerchantConsoleError(409, session.authorizationIssue);
   if (!session[capability] || !session.csrfToken) throw new MerchantConsoleError(403, "forbidden");
   return session;
 }
