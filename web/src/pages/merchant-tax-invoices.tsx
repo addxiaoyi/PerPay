@@ -162,9 +162,12 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   const startFaceAuth = useMutation({
     retry: false, mutationFn: async () => {
       const access = await invoiceSession(merchantId, "canConfigure");
+      // The original page session may have expired before the operator starts scanning.
+      client.setQueryData(["merchant-console", merchantId, "tax-invoice-session", role], access);
+      if (access.canRequest || access.faceRecheckMs || access.taxLogin?.retryAfterMs) return null;
       return merchantRequest<{ rzid: string; source: "swj" | "grsds"; qrImage: string }>("tax-invoices/face-auth/start", { merchantId }, undefined, { token: access.csrfToken!, body: {} });
     },
-    onSuccess: reply => setFaceAuth({ ...reply, status: "PENDING" }),
+    onSuccess: reply => setFaceAuth(reply ? { ...reply, status: "PENDING" } : null),
   });
   const checkFaceAuth = useMutation({
     retry: false, mutationFn: async (rzid: string) => {
@@ -178,13 +181,13 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
     onError: () => { void client.invalidateQueries({ queryKey: ["merchant-console", merchantId, "tax-invoice-session"] }); },
   });
   useEffect(() => {
-    if (!faceAuth || faceAuth.status !== "PENDING" || checkFaceAuth.isPending || checkFaceAuth.isError || session.canRequest || session.faceVerifiedAt) return;
+    if (!faceAuth || faceAuth.status !== "PENDING" || checkFaceAuth.isPending || checkFaceAuth.isError || session.canRequest || session.faceRecheckMs) return;
     const timer = window.setTimeout(() => checkFaceAuth.mutate(faceAuth.rzid), 5_000);
     return () => window.clearTimeout(timer);
-  }, [faceAuth?.rzid, faceAuth?.status, checkFaceAuth.isPending, checkFaceAuth.isError, session.canRequest, session.faceVerifiedAt]);
+  }, [faceAuth?.rzid, faceAuth?.status, checkFaceAuth.isPending, checkFaceAuth.isError, session.canRequest, session.faceRecheckMs]);
   useEffect(() => {
-    if (session.canRequest || session.faceVerifiedAt) setFaceAuth(null);
-  }, [session.canRequest, session.faceVerifiedAt]);
+    if (session.canRequest || session.faceRecheckMs) setFaceAuth(null);
+  }, [session.canRequest, session.faceRecheckMs]);
   function checkAuthorization() { check.mutate(); }
   function requestAuthorization() { invite.mutate(); }
   function loginSession(signal: AbortSignal) { return invoiceSession(merchantId, "canConfigure", signal); }
@@ -195,7 +198,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   const canAuthorize = role === "admin" || (role === "owner" && !platformManaged);
   const needsLogin = role === "admin" && session.authorizationIssue === "fapiao_sms_required";
   const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured && !session.canRequest && !session.taxLogin?.retryAfterMs &&
-    (loginRequiresFace || (!needsLogin && !session.taxLogin?.smsPending));
+    (loginRequiresFace || session.authorizationIssue === "fapiao_face_required" || !!faceAuth);
   return <div className="space-y-4 rounded-lg border p-5">
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
     {!session.enabled && <p role="status" className="text-sm">当前账户暂时无法申请开票。</p>}
@@ -211,7 +214,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       {profile.authorizationCheckedAt > 0 && <p className="text-xs text-muted-foreground">最近核验时间 {dateText(profile.authorizationCheckedAt)}</p>}
       {session.faceVerifiedAt && <p role="status" className="text-sm">
         人脸核验已于 {dateText(session.faceVerifiedAt)} 通过。
-        {session.faceRecheckMs || session.taxLogin?.retryAfterMs ? "正在等待数电平台确认开票授权，请保留此页，系统会自动复核。" : "数电平台仍未确认开票授权，请点击“核验开票授权”更新状态。"}
+        {session.faceRecheckMs || session.taxLogin?.retryAfterMs ? "正在等待数电平台确认开票授权，请保留此页，系统会自动复核。" : "数电平台仍未确认开票授权，请先点击“核验开票授权”同步状态。"}
       </p>}
       {session.authorizationIssue && !(session.faceVerifiedAt && session.authorizationIssue === "fapiao_face_required") && <p role="status" className="text-sm">
         {needsLogin ? "开票员的数电平台登录已失效（420），请重新登录以恢复开票授权。" :
@@ -228,7 +231,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
         <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
       </div>}
       {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
-      {canStartFaceAuth && !session.faceVerifiedAt && <div className="space-y-3 rounded-md bg-muted/40 p-4">
+      {canStartFaceAuth && !session.faceRecheckMs && <div className="space-y-3 rounded-md bg-muted/40 p-4">
         <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending || checkFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { createFaPiaoClient, FaPiaoCredentials, FaPiaoReply } from "./fa-piao-client.ts";
 import { InvoiceError, type InvoiceAccess, type InvoiceProfile } from "./model.ts";
-import type { SavedTaxLogin, taxLoginStore } from "./tax-login-store.ts";
+import type { TaxLoginBinding, taxLoginStore } from "./tax-login-store.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const RESEND_MS = 60_000;
@@ -50,12 +50,25 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
   let nextStart = 0;
   const identity = { accountId: credentials.accountId, sellerTaxId: credentials.sellerTaxId, username: credentials.username };
 
-  function sameSeller(saved: SavedTaxLogin) {
+  function sameSeller(saved: TaxLoginBinding) {
     return saved.accountId === identity.accountId && saved.sellerTaxId === identity.sellerTaxId && saved.username === identity.username;
   }
 
-  function bound(saved: SavedTaxLogin, merchant: Merchant) {
+  function bound(saved: TaxLoginBinding, merchant: Merchant) {
     return saved.merchantId === merchant.merchantId && saved.epayMerchantId === merchant.epayMerchantId && sameSeller(saved);
+  }
+
+  function rememberFace(merchant: Merchant) {
+    if (!eligible(merchant)) return;
+    store.face.save({ ...identity, merchantId: merchant.merchantId, epayMerchantId: merchant.epayMerchantId, verifiedAt: clock() });
+  }
+
+  function pendingFace(merchant: Merchant, resolved: boolean) {
+    const face = store.face.read();
+    if (!face || !bound(face, merchant)) return undefined;
+    if (!resolved) return face.verifiedAt;
+    store.face.remove();
+    return undefined;
   }
 
   function state(merchant: Merchant) {
@@ -102,11 +115,13 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       if (input.method === "renew") {
         const status = await client.loginStatus();
         if (status.code === 429) throw new InvoiceError("fapiao_code_429", 409, "tax login rate limited");
-        if (status.code !== 200 || !eligible(access)) throw new InvoiceError("invoice_not_authorized", 409, "seller login required");
+        const awaitingFace = status.code === 430;
+        if ((status.code !== 200 && !awaitingFace) || !eligible(access))
+          throw new InvoiceError("invoice_not_authorized", 409, "seller login required");
         store.save({ ...identity, merchantId: access.merchantId, epayMerchantId: access.epayMerchantId,
-          password, paused: false, smsUntil: 0 });
+          password, paused: awaitingFace, smsUntil: 0 });
         challenge = undefined;
-        return { status: "AUTHORIZED" };
+        return { status: awaitingFace ? "FACE_REQUIRED" : "AUTHORIZED" };
       }
       if (first) {
         const before = await client.loginStatus();
@@ -206,5 +221,5 @@ export function createTaxLogin({ client, credentials, matches, store, eligible, 
       await running;
     };
   }
-  return { login, state, disable, start };
+  return { login, state, disable, start, rememberFace, pendingFace };
 }

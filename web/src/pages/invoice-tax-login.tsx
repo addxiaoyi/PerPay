@@ -39,7 +39,8 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const autoRenew = session.taxLogin?.autoRenew === true;
-  const setupRenewal = session.canRequest && !!session.taxLogin && !autoRenew;
+  const awaitingFace = session.authorizationIssue === "fapiao_face_required";
+  const setupRenewal = (session.canRequest || awaitingFace) && !!session.taxLogin && !autoRenew && !verification;
   const pendingSms = session.taxLogin?.smsPending === true && !restart && !verification;
   const useSaved = verification?.useSaved ?? autoRenew;
   const needsSms = pendingSms || (!!verification && !verification.qrData);
@@ -83,7 +84,7 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
       case "FACE_REQUIRED":
         clearLogin();
         onFaceRequired(true);
-        setNotice("请使用下方的人脸核验入口完成开票员身份验证。");
+        if (!setupRenewal && !session.faceVerifiedAt) setNotice("请使用下方的人脸核验入口完成开票员身份验证。");
         return;
       case "AUTHORIZED":
         clearLogin();
@@ -184,11 +185,15 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   if (!showLogin && !autoRenew && !error) return null;
   const startLabel = method === "qr" ? "获取登录二维码" : "发送短信验证码";
   const confirmLabel = needsSms ? "提交短信验证码" : "已扫码，确认登录";
-  const submitLabel = setupRenewal ? "保存并开启自动续登" : verification || pendingSms ? confirmLabel : startLabel;
+  const renewalLabel = awaitingFace ? "保存密码，授权后自动续登" : "保存并开启自动续登";
+  const submitLabel = setupRenewal ? renewalLabel : verification || pendingSms ? confirmLabel : startLabel;
+  const renewalHelp = awaitingFace
+    ? "可先加密保存密码。数电平台确认授权后，系统才会恢复自动续登。保存时不会发送短信。"
+    : "当前已获授权。这里的密码将在下次登录失效时使用，保存时不会发送短信。";
   return <section className="space-y-4 rounded-md bg-muted/40 p-4">
     <h3 className="font-medium">{setupRenewal ? "自动续登（可选）" : "数电平台登录"}</h3>
     {showLogin && <form autoComplete="off" onSubmit={login} className="space-y-4">
-      <p className="text-sm text-muted-foreground">{setupRenewal ? "当前已获授权。这里的密码将在下次登录失效时使用，保存时不会发送短信。" : pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
+      <p className="text-sm text-muted-foreground">{setupRenewal ? renewalHelp : pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
       {!pendingSms && <>
         {!useSaved && <label className="block max-w-md space-y-2 text-sm">开票员密码
           <Input ref={password} type="password" autoComplete="off" maxLength={256} required readOnly={!!verification || !!busy} />

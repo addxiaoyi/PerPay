@@ -36,7 +36,9 @@ Before activation, supply the confirmed `sellerAddressPhone` and `sellerBankAcco
 
 For provider code 420, an administrator can open **客户开票 → 数电平台登录** for the bound merchant. Enter the billing agent's password there and complete the requested SMS or tax app confirmation. Code 430 uses the separate face verification control. The application form depends on a successful live authorization check.
 
-**加密保存开票员密码并自动续登** is opt-in. After successful login, PerPay uses its runtime cipher to store the merchant-bound credential in `fa-piao-login.private` in the data directory. In live mode the service checks every 15 minutes and attempts login once on 420. A request can trigger an SMS. Further automatic attempts pause until authorization recovers. Complete the verification on the same page, or use **关闭续登并删除已保存密码** to remove the credential. Codes and QR images are transient.
+**加密保存开票员密码并自动续登** is opt-in. On 430, choose **保存密码，授权后自动续登** to save the merchant-bound credential in `fa-piao-login.private` with renewal paused. In live mode the service checks every 15 minutes and resumes renewal after a successful status check. On 420 it attempts login once, which can trigger an SMS. Further automatic attempts pause until authorization recovers. Use **关闭续登并删除已保存密码** to remove the credential.
+
+After a successful scan, PerPay keeps the confirmation time and seller binding encrypted in `fa-piao-face.private` while authorization is pending. The admin page rechecks after the provider cooldown. Click **核验开票授权** to refresh an unresolved status. Only live authorization enables applications. Codes and QR images are transient.
 
 ## Protocol and recovery
 
