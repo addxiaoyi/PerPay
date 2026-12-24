@@ -30,11 +30,17 @@ PERPAY_EPAY_INVOICE_ENABLED=false
 
 Startup validates the credential file but makes no remote requests in this mode. Administrators can save a disabled invoice profile through the existing console; issuance, authorization probes and background queries remain off. Use the fa-piao enterprise ID for the account field and the registered billing phone for the billing-person field. This does not require a WeChat service-provider identity.
 
-Before activation, supply the confirmed `sellerAddressPhone` and `sellerBankAccount` fields in the private JSON, select the actual tax classification and rate in the merchant profile, confirm fa-piao service validity and the server's outbound IP whitelist. Set both issuance variables to `true` only after those checks. The provider itself and the HTTP routes independently block issuance while disabled. No tax password or automatic SMS forwarding is stored or enabled by this adapter.
+Before activation, supply the confirmed `sellerAddressPhone` and `sellerBankAccount` fields in the private JSON, select the actual tax classification and rate in the merchant profile, confirm fa-piao service validity and the server's outbound IP whitelist. The permanent customer-invoice list can enable individual merchants while platform fee issuance stays off.
+
+## Recovering a tax login
+
+For provider code 420, an administrator can open **客户开票 → 数电平台登录** for the bound merchant. Enter the billing agent's password there and complete the requested SMS or tax app confirmation. Code 430 uses the separate face verification control. The application form depends on a successful live authorization check.
+
+**加密保存开票员密码并自动续登** is opt-in. After successful login, PerPay uses its runtime cipher to store the merchant-bound credential in `fa-piao-login.private` in the data directory. In live mode the service checks every 15 minutes and attempts login once on 420. A request can trigger an SMS. Further automatic attempts pause until authorization recovers. Complete the verification on the same page, or use **关闭续登并删除已保存密码** to remove the credential. Codes and QR images are transient.
 
 ## Protocol and recovery
 
-Signing follows the publisher's [Python SDK](https://github.com/fapiaoapi/invoice-sdk-python/blob/master/tax/invoice/utils/signature.py): uppercase HMAC-SHA256 of method, path, nonce, seconds timestamp and AppKey. Requests use HTTPS, prohibit redirects, bound reply sizes and time out. Tokens are coalesced in memory for 15 minutes; a 401 invalidates the cache for the next call but never replays an invoice submission.
+Signing follows the publisher's [Python SDK](https://github.com/fapiaoapi/invoice-sdk-python/blob/master/tax/invoice/utils/signature.py). Requests use HTTPS, prohibit redirects, bound reply sizes and time out. PerPay caches the API token for up to 30 days. A 401 invalidates the cache for the next call. The tax login expires independently.
 
 The application ID is persisted before submission and sent as `fpqqlsh`. A successful response's invoice number is stored in an immutable receipt before querying its seller, buyer and total. Only a matching verified receipt becomes `ISSUED` or downloadable. SMS/face requirements remain unresolved states and cannot trigger automatic reissuance.
 

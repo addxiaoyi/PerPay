@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import { merchantRequest, MerchantConsoleError } from "@/api/merchant-console";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import type { TaxInvoiceSession } from "./merchant-tax-invoices";
+
+type LoginMethod = "sms" | "qr";
+type LoginReply = {
+  merchantId: string;
+  status: "AUTHORIZED" | "SMS_REQUIRED" | "QR_REQUIRED" | "FACE_REQUIRED" | "PENDING" | "FAILED";
+  challenge?: string;
+  qrData?: string;
+};
+type Verification = { challenge: string; qrData?: string; useSaved: boolean };
+type LoginProps = {
+  merchantId: string;
+  session: TaxInvoiceSession;
+  needsLogin: boolean;
+  loginSession: (signal: AbortSignal) => Promise<TaxInvoiceSession>;
+  onFaceRequired: (required: boolean) => void;
+};
+
+export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession, onFaceRequired }: LoginProps) {
+  const client = useQueryClient();
+  const sessionKey = ["merchant-console", merchantId, "tax-invoice-session", "admin"];
+  const password = useRef<HTMLInputElement>(null);
+  const sms = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState<"login" | "disable" | null>(null);
+  const [method, setMethod] = useState<LoginMethod>("sms");
+  const [remember, setRemember] = useState(false);
+  const [verification, setVerification] = useState<Verification | null>(null);
+  const [restart, setRestart] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const autoRenew = session.taxLogin?.autoRenew === true;
+  const pendingSms = session.taxLogin?.smsPending === true && !restart && !verification;
+  const useSaved = verification?.useSaved ?? autoRenew;
+  const needsSms = pendingSms || (!!verification && !verification.qrData);
+  const showLogin = session.canConfigure && session.providerConfigured && !!session.profile &&
+    (needsLogin || session.taxLogin?.smsPending || !!verification);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  function clearLogin() {
+    if (password.current) password.current.value = "";
+    if (sms.current) sms.current.value = "";
+    setVerification(null);
+    setRemember(false);
+    setRestart(false);
+    setNotice("");
+    setError("");
+    onFaceRequired(false);
+  }
+
+  function restartLogin() {
+    clearLogin();
+    setRestart(true);
+  }
+
+  function acceptReply(reply: LoginReply) {
+    switch (reply.status) {
+      case "SMS_REQUIRED":
+      case "QR_REQUIRED": {
+        const qrData = reply.status === "QR_REQUIRED" ? reply.qrData : undefined;
+        if (!reply.challenge || (reply.status === "QR_REQUIRED" && !qrData)) {
+          clearLogin();
+          setError("未收到完整的验证信息，请重新发起登录。");
+          return;
+        }
+        setVerification({ challenge: reply.challenge, qrData, useSaved });
+        return;
+      }
+      case "PENDING":
+        setNotice("验证仍在处理中，请完成验证后再次确认。");
+        return;
+      case "FACE_REQUIRED":
+        clearLogin();
+        onFaceRequired(true);
+        setNotice("请使用下方的人脸核验入口完成开票员身份验证。");
+        return;
+      case "AUTHORIZED":
+        clearLogin();
+        setNotice("已提交登录验证，请核对本页最新的开票授权状态。");
+        return;
+      default:
+        clearLogin();
+        setError("数电平台登录失败，请核对密码和验证信息后重新登录。");
+    }
+  }
+
+  function showLoginError(cause: unknown, action: "login" | "disable") {
+    const code = cause instanceof MerchantConsoleError ? cause.code : "";
+    switch (code) {
+      case "invoice_login_busy":
+        setError("登录请求正在处理。两次发起登录至少间隔 60 秒，请稍后再试。");
+        return;
+      case "invoice_login_expired":
+        restartLogin();
+        setError("本次验证已过期，请重新发起登录。");
+        return;
+      case "invoice_login_invalid":
+        if (sms.current) sms.current.value = "";
+        setError("请核对开票员密码，短信验证码应为 4 至 8 位数字。");
+        return;
+      default:
+        setError(action === "disable" ? "关闭续登的结果尚未确认，请核对最新状态。" : "登录结果尚未确认，请先核对开票授权状态。");
+    }
+  }
+
+  // Keep credentials in the form for this challenge only, outside the mutation cache.
+  async function submit(action: "login" | "disable") {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(action);
+    setNotice("");
+    setError("");
+    let submitted = false;
+    try {
+      const current = await loginSession(controller.signal);
+      if (controller.signal.aborted) return;
+      const token = current.csrfToken!;
+      const newSms = current.taxLogin?.smsPending && !pendingSms && !verification && !restart;
+      const alreadySignedIn = current.canRequest && !verification && !pendingSms;
+      if (current.profile?.version !== session.profile?.version || (action === "login" && (alreadySignedIn || newSms))) {
+        clearLogin();
+        client.setQueryData(sessionKey, current);
+        return;
+      }
+      submitted = true;
+      if (action === "disable") {
+        await merchantRequest("tax-invoices/tax-login/disable", { merchantId }, controller.signal, { token, body: {} });
+        if (!controller.signal.aborted) clearLogin();
+      } else {
+        const code = sms.current?.value.trim();
+        const body = pendingSms ? { method: "sms", sms: code } : {
+          method, remember: useSaved || remember,
+          ...(!useSaved && { password: password.current?.value }),
+          ...(verification && { challenge: verification.challenge }),
+          ...(needsSms && { sms: code }),
+        };
+        const reply = await merchantRequest<LoginReply>("tax-invoices/tax-login", { merchantId }, controller.signal, { token, body });
+        if (!controller.signal.aborted) {
+          if (sms.current) sms.current.value = "";
+          acceptReply(reply);
+        }
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof MerchantConsoleError && (cause.status === 401 || cause.status === 403)) {
+        submitted = false;
+        setError("管理员会话已失效，请在另一标签页重新登录后返回此处提交。");
+      } else if (!submitted) {
+        setError("暂时无法刷新管理员会话，请稍后重试。");
+      } else {
+        showLoginError(cause, action);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        if (submitted) await client.invalidateQueries({ queryKey: sessionKey });
+        request.current = null;
+        setBusy(null);
+      }
+    }
+  }
+
+  function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submit("login");
+  }
+
+  if (!showLogin && !autoRenew && !error) return null;
+  const startLabel = method === "qr" ? "获取登录二维码" : "发送短信验证码";
+  const confirmLabel = needsSms ? "提交短信验证码" : "已扫码，确认登录";
+  const submitLabel = verification || pendingSms ? confirmLabel : startLabel;
+  return <section className="space-y-4 rounded-md bg-muted/40 p-4">
+    <h3 className="font-medium">数电平台登录</h3>
+    {showLogin && <form autoComplete="off" onSubmit={login} className="space-y-4">
+      <p className="text-sm text-muted-foreground">{pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
+      {!pendingSms && <>
+        {!useSaved && <label className="block max-w-md space-y-2 text-sm">开票员密码
+          <Input ref={password} type="password" autoComplete="off" maxLength={256} required readOnly={!!verification || !!busy} />
+        </label>}
+        {!verification && <RadioGroup<LoginMethod> aria-label="登录验证方式" value={method} onValueChange={setMethod} disabled={!!busy} className="flex flex-wrap gap-4 text-sm">
+          {(["sms", "qr"] as const).map(value => <label key={value} className="flex cursor-pointer items-center gap-2">
+            <Radio.Root value={value} className="flex size-4 items-center justify-center rounded-full border border-input focus-visible:ring-2 focus-visible:ring-ring">
+              <Radio.Indicator className="size-2 rounded-full bg-primary" />
+            </Radio.Root>
+            {value === "sms" ? "短信验证" : "税务 APP 扫码"}
+          </label>)}
+        </RadioGroup>}
+        {!useSaved && !verification && <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={remember} onCheckedChange={setRemember} disabled={!!busy} />加密保存开票员密码并自动续登</label>
+          <p className="text-sm leading-6 text-muted-foreground">开启后每 15 分钟检查一次登录状态。登录失效时自动尝试一次，可能触发短信。需要验证时由开票员在此完成。</p>
+        </div>}
+      </>}
+      {needsSms && <label className="block max-w-md space-y-2 text-sm">开票员短信验证码
+        <Input ref={sms} inputMode="numeric" autoComplete="off" minLength={4} maxLength={8} required pattern="[0-9]{4,8}" disabled={!!busy} />
+      </label>}
+      {verification?.qrData && <div className="space-y-2">
+        <p className="text-sm">请用税务 APP 扫码并确认登录。</p>
+        <img src={"data:image/png;base64," + verification.qrData} alt="数电平台登录二维码" className="size-60 max-w-full rounded-md border bg-white p-2 object-contain" />
+      </div>}
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" disabled={!!busy}>{busy === "login" ? "正在验证…" : submitLabel}</Button>
+        {(verification || pendingSms) && <Button type="button" variant="outline" disabled={!!busy} onClick={restartLogin}>重新发起登录</Button>}
+      </div>
+    </form>}
+    {autoRenew && <div className="flex flex-wrap items-center gap-3">
+      <span className="text-sm">已启用加密保存和自动续登，每 15 分钟检查一次登录状态。</span>
+      <Button type="button" variant="outline" disabled={!!busy} onClick={() => void submit("disable")}>
+        {busy === "disable" ? "正在关闭…" : "关闭续登并删除已保存密码"}
+      </Button>
+    </div>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+  </section>;
+}

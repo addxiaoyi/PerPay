@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppDatabase } from "../database/database.ts";
 import type { authorizeMerchant } from "../epay-compat/merchant-access.ts";
+import type { TaxLogin } from "./tax-login.ts";
 
 const printable = (limit: number) => z.string().trim().min(1).max(limit).regex(/^[^\x00-\x1f\x7f]+$/);
 const taxId = z.string().trim().regex(/^[A-Z0-9]{15,20}$/);
@@ -46,6 +47,7 @@ export type InvoiceAuthorization = { authorized: boolean; subMchId: string; bill
 export type InvoiceFaceAuthSession = { rzid: string; source: "swj" | "grsds"; qrData: string };
 export type InvoiceFaceAuthStatus = { rzid: string; status: "PENDING" | "AUTHORIZED" | "EXPIRED" };
 export interface InvoiceProvider {
+  readonly taxLogin?: TaxLogin;
   readonly kind?: "wechat" | "fa-piao";
   readonly issuanceEnabled?: boolean;
   readonly platformFees?: { profile: InvoiceProfile; enabled: boolean; validUntil: number };

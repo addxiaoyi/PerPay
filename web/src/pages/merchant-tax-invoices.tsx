@@ -10,6 +10,7 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
 import { MerchantFeeInvoices } from "./merchant-fee-invoices";
+import { InvoiceTaxLogin } from "./invoice-tax-login";
 
 type InvoiceProviderKind = "wechat" | "platform" | "fa-piao";
 type InvoiceProfile = {
@@ -22,6 +23,7 @@ export type TaxInvoiceSession = {
   platformFeesConfigured?: boolean;
   providerKind?: InvoiceProviderKind;
   authorizationIssue?: string | null;
+  taxLogin?: { autoRenew: boolean; smsPending: boolean };
   permanentInvoiceAccess?: boolean;
   subscriptionRequired?: boolean;
   enabled: boolean; providerConfigured: boolean; canConfigure: boolean; canRequest: boolean;
@@ -92,8 +94,8 @@ function failureMessage(error: Error) {
   return error instanceof MerchantConsoleError ? errors[error.code] ?? providerProblems[error.code] ?? (error.code.startsWith("fapiao_") ? "平台开票授权正在核对，请联系平台管理员处理。" : error.message) : "操作未完成，请刷新后重试。";
 }
 
-async function invoiceSession(merchantId: string, capability: "canRequest" | "canConfigure" | "enabled") {
-  const session = await merchantRequest<TaxInvoiceSession>("tax-invoices/session", { merchantId });
+async function invoiceSession(merchantId: string, capability: "canRequest" | "canConfigure" | "enabled", signal?: AbortSignal) {
+  const session = await merchantRequest<TaxInvoiceSession>("tax-invoices/session", { merchantId }, signal);
   if (!session[capability] || !session.csrfToken) throw new MerchantConsoleError(403, "forbidden");
   return session;
 }
@@ -117,7 +119,7 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
     <div><h2 className="text-xl font-semibold">客户开票</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">以已审核的实际销方主体开票，金额以已确认收款的订单为准。</p></div>
     {session.data?.permanentInvoiceAccess && <p role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">此商户已永久开放客户开票，无需购买年度开票服务。</p>}
     <ConsoleQuery query={session}>{access => <>
-      <InvoiceReadiness merchantId={merchantId} session={access} role={role} onBillingPeople={rememberBillingPeople} />
+      <InvoiceReadiness key={merchantId} merchantId={merchantId} session={access} role={role} onBillingPeople={rememberBillingPeople} />
       {role === "admin" && access.canConfigure && <InvoiceProfileForm key={merchantId + ":" + (access.profile?.version ?? 0)} merchantId={merchantId} profile={access.profile} providerKind={access.providerKind ?? "wechat"} allowEnable={access.enabled} billingPersonIds={billingPeople?.subMchId === access.profile?.subMchId ? billingPeople?.ids ?? [] : []} />}
       {role !== "member" && access.canRequest && <InvoiceRequestForm merchantId={merchantId} />}
     </>}</ConsoleQuery>
@@ -133,6 +135,7 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
 function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merchantId: string; session: TaxInvoiceSession; role: ConsoleMerchant["role"]; onBillingPeople: (subMchId: string, ids: string[]) => void }) {
   const client = useQueryClient();
   const [faceAuth, setFaceAuth] = useState<FaceAuthSession | null>(null);
+  const [loginRequiresFace, setLoginRequiresFace] = useState(false);
   const authorizationCapability = session.providerKind === "fa-piao" ? "canConfigure" : "enabled";
   const check = useMutation({
     retry: false, mutationFn: async () => {
@@ -174,13 +177,15 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   }, [faceAuth?.rzid, faceAuth?.status]);
   function checkAuthorization() { check.mutate(); }
   function requestAuthorization() { invite.mutate(); }
+  function loginSession(signal: AbortSignal) { return invoiceSession(merchantId, "canConfigure", signal); }
   function beginFaceAuth() { startFaceAuth.mutate(); }
   function refreshFaceAuth() { if (faceAuth) checkFaceAuth.mutate(faceAuth.rzid); }
   const profile = session.profile;
   const platformManaged = session.providerKind === "platform" || session.providerKind === "fa-piao";
   const canAuthorize = role === "admin" || (role === "owner" && !platformManaged);
-  const needsSms = role === "admin" && session.authorizationIssue === "fapiao_sms_required";
-  const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured && !needsSms;
+  const needsLogin = role === "admin" && session.authorizationIssue === "fapiao_sms_required";
+  const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured &&
+    (loginRequiresFace || (!needsLogin && !session.taxLogin?.smsPending));
   return <div className="space-y-4 rounded-lg border p-5">
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
     {!session.enabled && <p role="status" className="text-sm">当前账户暂时无法申请开票。</p>}
@@ -195,15 +200,33 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       {!profile.enabled && <p className="text-sm text-muted-foreground">此商户的开票档案已停用。</p>}
       {profile.authorizationCheckedAt > 0 && <p className="text-xs text-muted-foreground">最近核验时间 {dateText(profile.authorizationCheckedAt)}</p>}
       {session.authorizationIssue && <p role="status" className="text-sm">
-        {needsSms ? "请开票员在授权中心登录数电发票平台，完成短信验证后刷新本页。" :
+        {needsLogin ? "开票员的数电平台登录已失效（420），请重新登录以恢复开票授权。" :
           providerProblems[session.authorizationIssue] ?? "开票授权待核验，请联系平台管理员。"}
       </p>}
+    </>}
+    {role === "admin" && (session.providerKind === "fa-piao" || session.taxLogin?.autoRenew) && <InvoiceTaxLogin
+      key={String(profile?.version) + ":" + session.canRequest} merchantId={merchantId} session={session}
+      needsLogin={needsLogin} loginSession={loginSession} onFaceRequired={setLoginRequiresFace}
+    />}
+    {profile && <>
       {canAuthorize && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3">
         <Button variant="outline" onClick={checkAuthorization} disabled={check.isPending}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
         <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
       </div>}
       {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
-      {canStartFaceAuth && <div className="space-y-3 rounded-md bg-muted/40 p-4"><p className="text-sm leading-6">Generate a tax bureau App QR code and complete billing agent face verification. Keep this page open while scanning.</p><div className="flex flex-wrap gap-3"><Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending}>{startFaceAuth.isPending ? "Generating QR code…" : "Generate tax bureau QR code"}</Button>{faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status !== "PENDING"}>{checkFaceAuth.isPending ? "Checking…" : "Check face verification"}</Button>}</div>{faceAuth && <div className="flex flex-wrap items-start gap-4"><img src={faceAuth.qrImage} alt="Tax bureau App face verification QR code" className="size-64 rounded-md border bg-white p-2" /><div className="space-y-2 text-sm"><p>Status: {faceAuth.status === "PENDING" ? "Waiting for scan" : faceAuth.status === "AUTHORIZED" ? "Authorized" : "Expired"}</p><p className="text-xs text-muted-foreground">Session {faceAuth.rzid}</p>{faceAuth.status === "AUTHORIZED" && <p role="status">Face verification succeeded. Authorization data was refreshed.</p>}</div></div>}{startFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(startFaceAuth.error)}</p>}{checkFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(checkFaceAuth.error)}</p>}</div>}
+      {canStartFaceAuth && <div className="space-y-3 rounded-md bg-muted/40 p-4">
+        <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
+        <div className="flex flex-wrap gap-3">
+          <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
+          {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status !== "PENDING"}>{checkFaceAuth.isPending ? "正在核验…" : "刷新人脸核验状态"}</Button>}
+        </div>
+        {faceAuth && <div className="flex flex-wrap items-start gap-4">
+          <img src={faceAuth.qrImage} alt="税务 APP 人脸核验二维码" className="size-64 max-w-full rounded-md border bg-white p-2 object-contain" />
+          <p role="status" className="text-sm">{faceAuth.status === "PENDING" ? "等待扫码核验" : faceAuth.status === "AUTHORIZED" ? "人脸核验已通过，正在刷新开票授权。" : "二维码已失效，请重新生成。"}</p>
+        </div>}
+        {startFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(startFaceAuth.error)}</p>}
+        {checkFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(checkFaceAuth.error)}</p>}
+      </div>}
     </>}
     {check.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(check.error)}</p>}
     {check.isSuccess && check.data.billingPersonIds.length > 0 && !session.profile?.billingPersonId && <p role="status" className="text-sm">Billing agents were loaded. Select one in the merchant invoice profile.</p>}

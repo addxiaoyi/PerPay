@@ -2,8 +2,12 @@ import { lstatSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import type { AppDatabase } from "../database/database.ts";
 import { parseStrictJson } from "../http/strict-json.ts";
-import { createFaPiaoInvoiceProvider } from "./fa-piao-provider.ts";
+import { createFaPiaoInvoiceProvider, matchesFaPiaoSeller } from "./fa-piao-provider.ts";
 import { savedReceipt, saveReceipt } from "./receipts.ts";
+import type { RuntimeSecretCipher } from "../settings/crypto.ts";
+import { storedProfile } from "./store.ts";
+import { readInvoiceSubscription } from "./subscription.ts";
+import { taxLoginStore } from "./tax-login-store.ts";
 
 const credentialsSchema = z.object({
   appKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
@@ -35,13 +39,29 @@ export function readFaPiaoCredentials(path: string, allowIssue = false) {
 }
 
 export function createFaPiaoRuntime(options: {
+  cipher?: RuntimeSecretCipher;
+  permanentInvoiceMerchantIds?: readonly string[] | undefined;
   database: Pick<AppDatabase, "read" | "write">; credentialFile: string; allowIssue: boolean; globalIssuanceEnabled?: boolean;
   transport?: typeof fetch; clock?: () => number; tokenFile?: string | undefined;
 }) {
   const credentials = readFaPiaoCredentials(options.credentialFile, options.allowIssue), clock = options.clock ?? Date.now;
   const tokenFile = options.tokenFile ?? `${options.credentialFile}.token`;
-  return createFaPiaoInvoiceProvider({ ...options, tokenFile, credentials, receipts: {
-    load: requestNo => options.database.read(sql => savedReceipt(sql, requestNo)),
-    save: (requestNo, invoiceNo) => options.database.write(sql => saveReceipt(sql, requestNo, invoiceNo, clock())),
-  } });
+  function eligible({ merchantId, epayMerchantId }: { merchantId: string; epayMerchantId: number }) {
+    return options.allowIssue && options.database.read(sql => {
+      const merchant = sql.prepare(`SELECT 1 FROM epay_merchant_bindings b JOIN epay_merchant_accounts m
+        ON m.merchant_id=b.epay_merchant_id AND m.enabled=1 WHERE b.main_merchant_id=? AND b.epay_merchant_id=?`)
+        .get(merchantId, epayMerchantId);
+      const profile = storedProfile(sql, epayMerchantId);
+      if (!merchant || !profile?.enabled || !profile.authorized || !matchesFaPiaoSeller(profile, credentials)) return false;
+      return options.permanentInvoiceMerchantIds?.includes(merchantId) ||
+        (options.globalIssuanceEnabled === true && readInvoiceSubscription(sql, epayMerchantId, clock()).active);
+    });
+  }
+  return createFaPiaoInvoiceProvider({ ...options, tokenFile, credentials,
+    ...(options.cipher ? { taxLoginOptions: { store: taxLoginStore(tokenFile, options.cipher), eligible } } : {}),
+    receipts: {
+      load: requestNo => options.database.read(sql => savedReceipt(sql, requestNo)),
+      save: (requestNo, invoiceNo) => options.database.write(sql => saveReceipt(sql, requestNo, invoiceNo, clock())),
+    },
+  });
 }

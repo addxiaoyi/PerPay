@@ -1,5 +1,6 @@
 import { createFaPiaoClient, FaPiaoError, faPiaoFields, providerError, type FaPiaoCredentials } from "./fa-piao-client.ts";
 import type { InvoiceIssue, InvoiceObservation, InvoiceProfile, InvoiceProvider } from "./model.ts";
+import { createTaxLogin } from "./tax-login.ts";
 
 export interface FaPiaoReceipts {
   load(requestNo: string): string | undefined;
@@ -15,15 +16,18 @@ export function invoiceAmounts(amountCents: number, taxRateBps: number) {
   return { net: money(gross - tax), tax: money(tax), gross: money(gross), rate: String(taxRateBps / 10_000) };
 }
 
+export function matchesFaPiaoSeller(profile: InvoiceProfile, credentials: FaPiaoCredentials): boolean {
+  return profile.provider === "fa-piao" && profile.subMchId === credentials.accountId && profile.sellerTaxId === credentials.sellerTaxId
+    && profile.sellerName === credentials.sellerName && profile.billingPersonId === credentials.username;
+}
+
 export function createFaPiaoInvoiceProvider(options: {
   credentials: FaPiaoCredentials; allowIssue: boolean; receipts: FaPiaoReceipts; transport?: typeof fetch; clock?: () => number;
   tokenFile?: string | undefined;
+  taxLoginOptions?: Pick<Parameters<typeof createTaxLogin>[0], "store" | "eligible">;
 }): InvoiceProvider {
   const credentials = { ...options.credentials }, client = createFaPiaoClient(options);
-  function matches(profile: InvoiceProfile): boolean {
-    return profile.provider === "fa-piao" && profile.subMchId === credentials.accountId && profile.sellerTaxId === credentials.sellerTaxId
-      && profile.sellerName === credentials.sellerName && profile.billingPersonId === credentials.username;
-  }
+  const matches = (profile: InvoiceProfile) => matchesFaPiaoSeller(profile, credentials);
   function requireBinding(request: InvoiceIssue): void {
     if (!matches(request.profile) || !/^[a-f0-9]{32}$/.test(request.requestNo) || !/^[a-f0-9]{32}$/.test(request.applicationNo))
       throw new FaPiaoError("invoice_provider_mismatch", "NOT_SUBMITTED");
@@ -45,6 +49,8 @@ export function createFaPiaoInvoiceProvider(options: {
   }
   return {
     kind: "fa-piao",
+    ...(options.taxLoginOptions ? { taxLogin: createTaxLogin({ ...options.taxLoginOptions,
+      client, credentials, matches, clock: options.clock ?? Date.now }) } : {}),
     issuanceEnabled: options.allowIssue,
     ...(credentials.platformFees ? { platformFees: { enabled: credentials.platformFees.enabled, validUntil: credentials.platformFees.validUntil,
       profile: { provider: "fa-piao" as const, subMchId: credentials.accountId, sellerName: credentials.sellerName, sellerTaxId: credentials.sellerTaxId,

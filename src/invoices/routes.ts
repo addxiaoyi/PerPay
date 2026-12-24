@@ -23,6 +23,9 @@ export type InvoiceRouteOptions = MerchantMutationOptions & {
 };
 
 const messages: Record<string, string> = {
+  invoice_login_busy: "正在处理登录请求，请稍后再试。重新发送验证码需间隔 60 秒。",
+  invoice_login_invalid: "请核对开票员密码和验证信息。",
+  invoice_login_expired: "登录验证已过期，请重新发起登录。",
   invoice_reconcile_conflict: "核对已过期、申请状态已变化或发票号已被使用，请重新预览。",
   invoice_reconcile_unverified: "无法核实原发票，请检查发票号、销购双方、金额、税目和税率；没有保存回填。",
   invoice_reconcile_unavailable: "当前开票平台不支持原发票核对。",
@@ -121,7 +124,9 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const subscription = subscriptionRequired ? options.database.read(sql => readInvoiceSubscription(sql, access.epayMerchantId, (options.clock ?? Date.now)())) : null;
     const hasAccess = canWrite && providerConfigured && (!subscriptionRequired || subscription?.active === true);
     const current = await service.sellerReadiness(profile, hasAccess);
+    const taxLogin = canConfigure && options.provider?.taxLogin?.state(access);
     return context.json({ ok: true, data: { merchantId: access.merchantId, enabled: canWrite, providerConfigured,
+      ...(taxLogin ? { taxLogin } : {}),
       providerKind: invoiceProviderView(options.provider?.kind, access.role), profile: invoiceProfileView(current.profile, access.role),
       authorizationIssue: invoiceErrorCode(current.reason, access.role),
       platformFeesConfigured: Boolean(options.provider?.platformFees),
@@ -155,6 +160,26 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const { access } = await authenticateWrite(context.req.raw, true, canPrepare);
     if (options.provider?.kind === "fa-piao" && access.role !== "admin") throw new MerchantAccessError("forbidden");
     return context.json({ ok: true, data: { merchantId: access.merchantId, url: await service.invite(access) } });
+  });
+  app.post("/tax-login", async context => {
+    const { access } = await authenticateWrite(context.req.raw);
+    if (access.role !== "admin") throw new MerchantAccessError("forbidden");
+    const login = options.provider?.taxLogin;
+    if (!login || !canIssueFor(access.merchantId)) unavailable();
+    const input = await body(context.req.raw);
+    const profile = service.getProfile(access);
+    if (!profile?.enabled) throw new InvoiceError("invoice_profile_unavailable", 409, "invoice profile is disabled");
+    const reply = await login.login(access, profile, input);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, ...reply } });
+  });
+  app.post("/tax-login/disable", async context => {
+    const { access } = await authenticateWrite(context.req.raw, true, true);
+    if (access.role !== "admin") throw new MerchantAccessError("forbidden");
+    const login = options.provider?.taxLogin;
+    if (!login) unavailable();
+    z.object({}).strict().parse(await body(context.req.raw));
+    login.disable(access);
+    return context.json({ ok: true, data: { merchantId: access.merchantId, autoRenew: false } });
   });
   app.post("/face-auth/start", async context => {
     const { access } = await authenticateWrite(context.req.raw, true, true);

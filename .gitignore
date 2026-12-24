@@ -39,6 +39,8 @@ backups/
 # Local visual-audit evidence and private browser state
 .ui-audit/
 *.private.json
+fa-piao-login.private
+fa-piao-login.private.*.tmp
 
 # Deployment evidence and local analysis are not source releases.
 /release/

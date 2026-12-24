@@ -8,11 +8,12 @@ import { createFaPiaoRuntime } from "./fa-piao-runtime.ts";
 export function createInvoiceRuntime(options: {
   database: Pick<AppDatabase, "read" | "write" | "instanceId">;
   masterKey: Uint8Array;
+  permanentInvoiceMerchantIds?: readonly string[] | undefined;
   transport?: typeof fetch; clock?: () => number;
 } & ({ provider?: "wechat"; credentialId: string; signingKeyId: string } | { provider: "fa-piao"; credentialFile: string; allowIssue: boolean; globalIssuanceEnabled?: boolean; tokenFile?: string | undefined })) {
-  if (options.provider === "fa-piao") return createFaPiaoRuntime(options);
   const clock = options.clock ?? Date.now;
   const cipher = new RuntimeSecretCipher(options.masterKey, options.database.instanceId());
+  if (options.provider === "fa-piao") return createFaPiaoRuntime({ ...options, cipher });
   const identity = options.database.read(sql => {
     verifyWechatMasterKeyGuard(sql, cipher);
     const now = clock();

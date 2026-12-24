@@ -14,6 +14,7 @@ const MAX_TOKEN_FILE_BYTES = 16_384;
 const TOKEN_PATH = "/v5/enterprise/authorization";
 const PATHS = {
   login: "/v5/enterprise/queryFaceAuthState",
+  signIn: "/v5/enterprise/loginDppt",
   faceImage: "/v5/enterprise/getFaceImg",
   faceState: "/v5/enterprise/getFaceState",
   issue: "/v5/enterprise/blueTicket",
@@ -138,7 +139,8 @@ export function createFaPiaoClient(options: {
         }, body: rawBody,
       });
       if (!response.ok) throw new Error("upstream HTTP failure");
-      const fields = faPiaoFields(parseStrictJson(await readBoundedBody(response.body, MAX_REPLY_BYTES)));
+      const limit = path === PATHS.signIn ? 256 * 1024 : MAX_REPLY_BYTES;
+      const fields = faPiaoFields(parseStrictJson(await readBoundedBody(response.body, limit)));
       if (!Number.isSafeInteger(fields.code)) throw new Error("missing provider code");
       return { code: Number(fields.code), fields };
     } catch {
@@ -213,6 +215,9 @@ export function createFaPiaoClient(options: {
     async checkLogin(signal?: AbortSignal, fresh = false) {
       if (fresh) { tokenFailure = undefined; retryTokenAt = 0; }
       return authenticated(PATHS.login, { nsrsbh: credentials.sellerTaxId }, signal);
+    },
+    async signIn(password: string, verification: { sms?: string; ewmlx?: "10"; ewmid?: string }) {
+      return authenticated(PATHS.signIn, { nsrsbh: credentials.sellerTaxId, password, ...verification });
     },
     async faceAuthImage(signal?: AbortSignal): Promise<FaPiaoFaceAuthSession> {
       const reply = await authenticatedGet(PATHS.faceImage, { nsrsbh: credentials.sellerTaxId, username: credentials.username, type: "1" }, signal);

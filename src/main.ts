@@ -70,11 +70,13 @@ settings = new RuntimeSettingsService({
 
 let epayGateway: ReturnType<typeof createEPayRuntime> | undefined;
 let invoiceProvider: ReturnType<typeof createInvoiceRuntime> | undefined;
+let stopTaxLogin: (() => Promise<void>) | undefined;
 let invoiceQueries: InvoiceQueryScheduler | undefined;
 let feeInvoiceScheduler: import("./invoices/fee-scheduler.ts").FeeInvoiceScheduler | undefined;
 try {
   await identity.initialize();
-  if (config.taxInvoices) invoiceProvider = createInvoiceRuntime({ database, masterKey: config.masterKey, ...config.taxInvoices });
+  if (config.taxInvoices) invoiceProvider = createInvoiceRuntime({ database, masterKey: config.masterKey,
+    permanentInvoiceMerchantIds: config.permanentInvoiceMerchantIds, ...config.taxInvoices });
   const snapshot = settings.initialize();
   await runtime.start(settingsStore.siteStore() ? settingsStore.instanceSnapshot() : snapshot);
   if (config.epayGateway) {
@@ -92,8 +94,9 @@ try {
       void feeInvoiceScheduler.start().catch(error => logError("fee_invoice_start_failed", error));
     }
   }
+  if (config.epayGateway?.mode === "live") stopTaxLogin = invoiceProvider?.taxLogin?.start();
 } catch (error) {
-  await Promise.allSettled([runtime.stop(), epayGateway?.close(), invoiceQueries?.stop(), feeInvoiceScheduler?.stop()]);
+  await Promise.allSettled([stopTaxLogin?.(), runtime.stop(), epayGateway?.close(), invoiceQueries?.stop(), feeInvoiceScheduler?.stop()]);
   database.close();
   throw error;
 }
@@ -205,7 +208,7 @@ function shutdown(signal: NodeJS.Signals): void {
 }
 
 async function stopRuntimes(): Promise<void> {
-  const stopped = await Promise.allSettled([feeInvoiceScheduler?.stop(), invoiceQueries?.stop(), runtime.stop(), epayGateway?.close()]);
+  const stopped = await Promise.allSettled([stopTaxLogin?.(), feeInvoiceScheduler?.stop(), invoiceQueries?.stop(), runtime.stop(), epayGateway?.close()]);
   for (const outcome of stopped) if (outcome.status === "rejected") {
     logError("runtime_shutdown_failed", outcome.reason);
     process.exitCode = 1;
