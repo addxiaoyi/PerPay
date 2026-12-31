@@ -11,6 +11,7 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
 import { MerchantFeeInvoices } from "./merchant-fee-invoices";
+import { InvoiceSubscription } from "./invoice-subscription";
 import { InvoiceTaxLogin } from "./invoice-tax-login";
 import { TaxQrCode } from "@/components/TaxQrCode";
 
@@ -25,7 +26,9 @@ export type TaxInvoiceSession = {
   platformFeesConfigured?: boolean;
   providerKind?: InvoiceProviderKind;
   authorizationIssue?: string | null;
-  taxLogin?: { autoRenew: boolean; paused?: boolean; smsPending: boolean; retryAfterMs?: number };
+  taxLogin?: { autoRenew: boolean; loginRecordId?: string; paused?: boolean; pauseReason?: "sms" | "face" | "provider";
+    renewalAttempts?: number; lastProviderCode?: number; lastCheckedAt?: number; smsExpiresAt?: number;
+    smsPending: boolean; retryAfterMs?: number };
   faceVerifiedAt?: number;
   faceRecheckMs?: number;
   permanentInvoiceAccess?: boolean;
@@ -41,7 +44,7 @@ type TaxInvoice = {
   errorCode?: string | null;
 };
 type InvoiceCommand = { requestId: string; tradeNo: string; buyerType: "INDIVIDUAL" | "ORGANIZATION"; title: string; taxId: string; email: string };
-type FaceAuthSession = { rzid: string; source: "swj" | "grsds"; qrImage: string; status: "PENDING" | "AUTHORIZED" | "EXPIRED" };
+type FaceAuthSession = { rzid: string; source: "swj" | "grsds"; qrImage: string; trackingId: string; status: "PENDING" | "AUTHORIZED" | "EXPIRED" };
 
 const statuses: Record<string, string> = {
   PENDING: "等待提交", PROCESSING: "开票处理中", UNKNOWN: "正在核实开票结果",
@@ -128,7 +131,13 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
   const session = useQuery({
     queryKey: ["merchant-console", merchantId, "tax-invoice-session", role],
     queryFn: ({ signal }) => merchantRequest<TaxInvoiceSession>("tax-invoices/session", { merchantId }, signal), retry: false,
-    refetchInterval: query => query.state.data?.taxLogin?.retryAfterMs || query.state.data?.faceRecheckMs || false,
+    refetchInterval: query => {
+      const taxLogin = query.state.data?.taxLogin;
+      if (taxLogin?.retryAfterMs) return taxLogin.retryAfterMs;
+      if (query.state.data?.faceRecheckMs) return query.state.data.faceRecheckMs;
+      if (taxLogin?.smsPending && taxLogin.smsExpiresAt) return Math.max(1_000, taxLogin.smsExpiresAt - Date.now() + 1_000);
+      return taxLogin?.paused ? 15 * 60_000 : false;
+    },
   });
   const invoices = useQuery({
     queryKey: ["merchant-console", merchantId, "tax-invoices", page],
@@ -141,8 +150,9 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
     <div><h2 className="text-xl font-semibold">客户开票</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">以已审核的实际销方主体开票，金额以已确认收款的订单为准。</p></div>
     {session.data?.permanentInvoiceAccess && <p role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">此商户已永久开放客户开票，无需购买年度开票服务。</p>}
     <ConsoleQuery query={session}>{access => <>
+      {role !== "member" && access.platformFeesConfigured && !access.permanentInvoiceAccess && <InvoiceSubscription merchantId={merchantId} />}
       <InvoiceReadiness key={merchantId} merchantId={merchantId} session={access} role={role} onBillingPeople={rememberBillingPeople} />
-      {role === "admin" && access.canConfigure && <InvoiceProfileForm key={merchantId + ":" + (access.profile?.version ?? 0)} merchantId={merchantId} profile={access.profile} providerKind={access.providerKind ?? "wechat"} allowEnable={access.enabled} billingPersonIds={billingPeople?.subMchId === access.profile?.subMchId ? billingPeople?.ids ?? [] : []} />}
+      {role !== "member" && access.canConfigure && <InvoiceProfileForm key={merchantId + ":" + (access.profile?.version ?? 0)} merchantId={merchantId} profile={access.profile} providerKind={access.providerKind ?? "wechat"} allowEnable={access.enabled} billingPersonIds={billingPeople?.subMchId === access.profile?.subMchId ? billingPeople?.ids ?? [] : []} />}
       {role !== "member" && access.canRequest && <InvoiceRequestForm merchantId={merchantId} />}
     </>}</ConsoleQuery>
     <div><h3 className="font-medium">开票申请</h3><ConsoleQuery query={invoices}>{value => <>
@@ -182,14 +192,14 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       // The original page session may have expired before the operator starts scanning.
       client.setQueryData(["merchant-console", merchantId, "tax-invoice-session", role], access);
       if (access.canRequest || access.faceRecheckMs || access.taxLogin?.retryAfterMs) return null;
-      return merchantRequest<{ rzid: string; source: "swj" | "grsds"; qrImage: string }>("tax-invoices/face-auth/start", { merchantId }, undefined, { token: access.csrfToken!, body: {} });
+      return merchantRequest<{ rzid: string; source: "swj" | "grsds"; qrImage: string; trackingId: string }>("tax-invoices/face-auth/start", { merchantId }, undefined, { token: access.csrfToken!, body: {} });
     },
     onSuccess: reply => setFaceAuth(reply ? { ...reply, status: "PENDING" } : null),
   });
   const checkFaceAuth = useMutation({
-    retry: false, mutationFn: async (rzid: string) => {
+    retry: false, mutationFn: async ({ rzid, trackingId }: Pick<FaceAuthSession, "rzid" | "trackingId">) => {
       const access = session.csrfToken ? session : await invoiceSession(merchantId, "canConfigure");
-      return merchantRequest<{ rzid: string; status: FaceAuthSession["status"] }>("tax-invoices/face-auth/status", { merchantId }, undefined, { token: access.csrfToken!, body: { rzid } });
+      return merchantRequest<{ rzid: string; status: FaceAuthSession["status"] }>("tax-invoices/face-auth/status", { merchantId }, undefined, { token: access.csrfToken!, body: { rzid, trackingId } });
     },
     onSuccess: reply => {
       setFaceAuth(current => current && current.rzid === reply.rzid ? { ...current, status: reply.status } : current);
@@ -199,7 +209,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   });
   useEffect(() => {
     if (!faceAuth || faceAuth.status !== "PENDING" || checkFaceAuth.isPending || checkFaceAuth.isError || session.canRequest || session.faceRecheckMs) return;
-    const timer = window.setTimeout(() => checkFaceAuth.mutate(faceAuth.rzid), 5_000);
+    const timer = window.setTimeout(() => checkFaceAuth.mutate(faceAuth), 5_000);
     return () => window.clearTimeout(timer);
   }, [faceAuth?.rzid, faceAuth?.status, checkFaceAuth.isPending, checkFaceAuth.isError, session.canRequest, session.faceRecheckMs]);
   useEffect(() => {
@@ -209,17 +219,21 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   function requestAuthorization() { invite.mutate(); }
   function loginSession(signal: AbortSignal) { return invoiceSession(merchantId, "canConfigure", signal); }
   function beginFaceAuth() { setFaceAuth(null); checkFaceAuth.reset(); startFaceAuth.mutate(); }
-  function refreshFaceAuth() { if (faceAuth) checkFaceAuth.mutate(faceAuth.rzid); }
+  function refreshFaceAuth() { if (faceAuth) checkFaceAuth.mutate(faceAuth); }
   const profile = session.profile;
   const platformManaged = session.providerKind === "platform" || session.providerKind === "fa-piao";
   const canAuthorize = role === "admin" || (role === "owner" && !platformManaged);
   const needsLogin = role === "admin" && session.authorizationIssue === "fapiao_sms_required";
   const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured && !session.canRequest && !session.taxLogin?.retryAfterMs &&
-    (loginRequiresFace || session.authorizationIssue === "fapiao_face_required" || !!faceAuth);
+    (loginRequiresFace || session.authorizationIssue === "fapiao_face_required"
+      || session.taxLogin?.pauseReason === "face" || !!faceAuth);
   return <div className="space-y-4 rounded-lg border p-5">
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
-    {!session.enabled && <p role="status" className="text-sm">当前账户暂时无法申请开票。</p>}
-    {!profile && <p className="text-sm text-muted-foreground">请联系平台管理员配置销方档案。</p>}
+    {!session.enabled && role === "member" && <p role="status" className="text-sm">客户开票申请和资料维护由商户负责人操作。</p>}
+    {!session.enabled && role !== "member" && <p role="status" className="text-sm">客户开票申请暂未开放。请先查看上方年服务状态和商户可用余额，平台开票服务就绪后再提交申请。</p>}
+    {!profile && session.providerKind === "platform" && <p className="text-sm text-muted-foreground">平台统一销方主体由系统自动带入，无需填写本商户的销方名称、税号或开票员。请展开下方“商户开票配置”，填写开票项目名称、税收分类编码和税率并保存。</p>}
+    {!profile && session.providerKind === "fa-piao" && <p className="text-sm text-muted-foreground">此商户的客户开票配置尚未保存。请由商户负责人展开下方“商户开票配置”，填写开票项目名称、税收分类编码和税率并保存。系统会自动关联平台统一销方，商户无需填写自己的销方主体、税号或开票员，也无需管理员逐户关联。</p>}
+    {!profile && session.providerKind !== "platform" && session.providerKind !== "fa-piao" && <p className="text-sm text-muted-foreground">本商户开票档案尚未配置。请联系平台管理员核对商户开票服务。</p>}
     {profile && <>
       <dl className="grid gap-4 text-sm sm:grid-cols-2">
         <div><dt className="text-muted-foreground">销方名称</dt><dd className="mt-1 break-all font-medium">{profile.sellerName}</dd></div>
@@ -243,7 +257,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       needsLogin={needsLogin} loginSession={loginSession} onFaceRequired={setLoginRequiresFace}
     />}
     {profile && <>
-      {canAuthorize && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3">
+      {canAuthorize && !session.canRequest && !profile.authorized && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3">
         <Button variant="outline" onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
         <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
       </div>}
@@ -252,11 +266,11 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
         <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending || checkFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
-          {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status !== "PENDING"}>{checkFaceAuth.isPending ? "正在核验…" : "刷新人脸核验状态"}</Button>}
+          {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status === "EXPIRED"}>{checkFaceAuth.isPending ? "正在核验…" : faceAuth.status === "AUTHORIZED" ? "刷新平台授权" : "刷新人脸核验状态"}</Button>}
         </div>
         {faceAuth && <div className="flex flex-wrap items-start gap-4">
-          <TaxQrCode image={faceAuth.qrImage} label="税务 APP 人脸核验二维码" />
-          <p role="status" className="text-sm">{faceAuth.status === "PENDING" ? "等待扫码核验" : faceAuth.status === "AUTHORIZED" ? "人脸核验已通过，正在刷新开票授权。" : "二维码已失效，请重新生成。"}</p>
+          {faceAuth.status === "PENDING" && <TaxQrCode image={faceAuth.qrImage} label="税务 APP 人脸核验二维码" />}
+          <p role="status" className="text-sm">{faceAuth.status === "PENDING" ? "等待扫码核验" : faceAuth.status === "AUTHORIZED" ? "人脸认证已收到。平台开票授权仍在复核，系统会继续查询，请保留此页。" : "二维码已失效，请重新生成。"}</p>
         </div>}
         {startFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(startFaceAuth.error)}</p>}
         {checkFaceAuth.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(checkFaceAuth.error)}</p>}
@@ -274,6 +288,7 @@ function InvoiceField({ id, label, children }: { id: string; label: string; chil
 
 function InvoiceProfileForm({ merchantId, profile, billingPersonIds, providerKind, allowEnable }: { merchantId: string; profile: InvoiceProfile | null; billingPersonIds: string[]; providerKind: InvoiceProviderKind; allowEnable: boolean }) {
   const isFaPiao = providerKind === "fa-piao" || providerKind === "platform";
+  const hasHiddenProviderFields = providerKind === "platform" || providerKind === "fa-piao";
   const [subMchId, setSubMchId] = useState(profile?.subMchId ?? "");
   const [sellerName, setSellerName] = useState(profile?.sellerName ?? "");
   const [sellerTaxId, setSellerTaxId] = useState(profile?.sellerTaxId ?? "");
@@ -288,7 +303,11 @@ function InvoiceProfileForm({ merchantId, profile, billingPersonIds, providerKin
     retry: false, mutationFn: async (taxRateBps: number) => {
       const access = await invoiceSession(merchantId, "canConfigure");
       return merchantRequest("tax-invoices/profile", { merchantId }, undefined, {
-        token: access.csrfToken!, body: { ...(isFaPiao ? { provider: "fa-piao" } : {}), expectedVersion: profile?.version ?? 0, subMchId: subMchId.trim(), sellerName: sellerName.trim(), sellerTaxId: sellerTaxId.trim().toUpperCase(), billingPersonId: billingPersonId.trim(), itemName: itemName.trim(), taxCode: taxCode.trim(), taxRateBps, enabled: allowEnable && enabled },
+        token: access.csrfToken!, body: { ...(isFaPiao ? { provider: "fa-piao" } : {}), expectedVersion: profile?.version ?? 0,
+          ...(!hasHiddenProviderFields ? { subMchId: subMchId.trim() } : {}),
+          ...(!hasHiddenProviderFields ? { sellerName: sellerName.trim(), sellerTaxId: sellerTaxId.trim().toUpperCase(),
+            billingPersonId: billingPersonId.trim() } : {}),
+          itemName: itemName.trim(), taxCode: taxCode.trim(), taxRateBps, enabled: allowEnable && enabled },
       });
     }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["merchant-console", merchantId] }); },
   });
@@ -297,19 +316,22 @@ function InvoiceProfileForm({ merchantId, profile, billingPersonIds, providerKin
     const rate = /^(0|[1-9]\d?)(?:\.(\d{1,2}))?$/.exec(taxRate.trim());
     const taxRateBps = rate ? Number(rate[1]) * 100 + Number((rate[2] ?? "").padEnd(2, "0")) : -1;
     const accountValid = (isFaPiao ? /^\d{1,32}$/ : /^\d{6,32}$/).test(subMchId.trim());
-    if (!rate || !taxRatesBps.includes(taxRateBps) || !accountValid || !sellerName.trim() || !/^[A-Z0-9]{15,20}$/.test(sellerTaxId.trim().toUpperCase()) || (enabled && !billingPersonId.trim()) || !itemName.trim() || !/^\d{19}$/.test(taxCode.trim())) {
+    const missingBillingPerson = allowEnable && enabled && !hasHiddenProviderFields && !billingPersonId.trim();
+    if (!rate || !taxRatesBps.includes(taxRateBps) || (!hasHiddenProviderFields && !accountValid)
+        || (!hasHiddenProviderFields && (!sellerName.trim() || !/^[A-Z0-9]{15,20}$/.test(sellerTaxId.trim().toUpperCase())))
+        || missingBillingPerson || !itemName.trim() || !/^\d{19}$/.test(taxCode.trim())) {
       setValidation("请填写完整的商户开票资料，并由财务确认税收分类编码和税率。"); return;
     }
     setValidation(""); save.mutate(taxRateBps);
   }
   return <Collapsible className="rounded-lg border p-5"><CollapsibleTrigger render={<Button variant="outline" />}>商户开票配置</CollapsibleTrigger><CollapsibleContent>
     <form className="mt-5 space-y-4" onSubmit={saveProfile}>
-      <p className="text-sm leading-6 text-muted-foreground">{isFaPiao ? "填写开票企业 ID 和电子税务局登记的开票员手机号。销方须与平台登记主体一致。" : "绑定当前商户自己的微信子商户号和税务主体。开票主体须与微信订单的实际收款商户一致。"}税收分类编码、税率及项目名称由商户财务确认。</p>
+      <p className="text-sm leading-6 text-muted-foreground">{hasHiddenProviderFields ? "客户发票统一使用平台登记的销方主体。请由商户财务确认开票项目、税收分类编码和税率。" : isFaPiao ? "填写开票企业 ID 和电子税务局登记的开票员手机号。销方须与平台登记主体一致。税收分类编码、税率及项目名称由商户财务确认。" : "绑定当前商户自己的微信子商户号和税务主体。开票主体须与微信订单的实际收款商户一致。税收分类编码、税率及项目名称由商户财务确认。"}</p>
       <fieldset disabled={save.isPending} className="grid min-w-0 gap-4 sm:grid-cols-2">
-        <InvoiceField id="invoice-submerchant" label={isFaPiao ? "开票企业 ID" : "微信子商户号"}><Input id="invoice-submerchant" value={subMchId} onChange={event => setSubMchId(event.target.value)} maxLength={32} required /></InvoiceField>
-        <InvoiceField id="invoice-seller" label="开票主体名称"><Input id="invoice-seller" value={sellerName} onChange={event => setSellerName(event.target.value)} maxLength={120} required /></InvoiceField>
-        <InvoiceField id="invoice-seller-tax" label="开票主体税号"><Input id="invoice-seller-tax" value={sellerTaxId} onChange={event => setSellerTaxId(event.target.value)} maxLength={32} required /></InvoiceField>
-        <InvoiceField id="invoice-billing-person" label={isFaPiao ? "开票员手机号" : "开票员 ID"}><Input id="invoice-billing-person" value={billingPersonId} onChange={event => setBillingPersonId(event.target.value)} maxLength={64} required={enabled} list="invoice-billing-people" aria-describedby="invoice-billing-help" /><p id="invoice-billing-help" className="text-xs leading-5 text-muted-foreground">{isFaPiao ? "须与平台登记的开票员一致。平台未启用真实开票时可保存配置，不能启用开票。" : "首次设置可留空并关闭启用开关保存，完成微信授权后检查授权状态，再填写开票员 ID 并启用。"}</p>{subMchId === profile?.subMchId && billingPersonIds.length > 0 && <><datalist id="invoice-billing-people">{billingPersonIds.map(id => <option key={id} value={id} />)}</datalist><p className="text-xs text-muted-foreground">可用开票员，请核对后选择或填写：</p><ul aria-label="可用开票员" className="space-y-1 text-xs">{billingPersonIds.map(id => <li key={id} className="break-all">{id}</li>)}</ul></>}</InvoiceField>
+        {!hasHiddenProviderFields && <InvoiceField id="invoice-submerchant" label={isFaPiao ? "开票企业 ID" : "微信子商户号"}><Input id="invoice-submerchant" value={subMchId} onChange={event => setSubMchId(event.target.value)} maxLength={32} required /></InvoiceField>}
+        {!hasHiddenProviderFields && <InvoiceField id="invoice-seller" label="开票主体名称"><Input id="invoice-seller" value={sellerName} onChange={event => setSellerName(event.target.value)} maxLength={120} required /></InvoiceField>}
+        {!hasHiddenProviderFields && <InvoiceField id="invoice-seller-tax" label="开票主体税号"><Input id="invoice-seller-tax" value={sellerTaxId} onChange={event => setSellerTaxId(event.target.value)} maxLength={32} required /></InvoiceField>}
+        {!hasHiddenProviderFields && <InvoiceField id="invoice-billing-person" label={isFaPiao ? "开票员手机号" : "开票员 ID"}><Input id="invoice-billing-person" value={billingPersonId} onChange={event => setBillingPersonId(event.target.value)} maxLength={64} required={allowEnable && enabled} list="invoice-billing-people" aria-describedby="invoice-billing-help" /><p id="invoice-billing-help" className="text-xs leading-5 text-muted-foreground">{isFaPiao ? "须与平台登记的开票员一致。平台未启用真实开票时可保存配置，不能启用开票。" : "首次设置可留空并关闭启用开关保存，完成微信授权后检查授权状态，再填写开票员 ID 并启用。"}</p>{subMchId === profile?.subMchId && billingPersonIds.length > 0 && <><datalist id="invoice-billing-people">{billingPersonIds.map(id => <option key={id} value={id} />)}</datalist><p className="text-xs text-muted-foreground">可用开票员，请核对后选择或填写：</p><ul aria-label="可用开票员" className="space-y-1 text-xs">{billingPersonIds.map(id => <li key={id} className="break-all">{id}</li>)}</ul></>}</InvoiceField>}
         <InvoiceField id="invoice-item" label="开票项目名称"><Input id="invoice-item" value={itemName} onChange={event => setItemName(event.target.value)} maxLength={90} required /></InvoiceField>
         <InvoiceField id="invoice-tax-code" label="税收分类编码"><Input id="invoice-tax-code" value={taxCode} onChange={event => setTaxCode(event.target.value)} maxLength={19} required /></InvoiceField>
         <InvoiceField id="invoice-tax-rate" label="税率（%）"><Input id="invoice-tax-rate" value={taxRate} inputMode="decimal" onChange={event => setTaxRate(event.target.value)} maxLength={6} required /></InvoiceField>

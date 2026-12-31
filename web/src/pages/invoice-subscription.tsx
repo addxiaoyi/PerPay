@@ -32,9 +32,10 @@ export function InvoiceSubscription({merchantId}:{merchantId:string}){
     <ConsoleQuery query={session}>{state=><>
       <p className="text-sm">{state.subscription.active?`服务有效至 ${dateText(state.subscription.validUntil)}`:'尚未开通年服务。'} 每次开通或续费延长 {state.subscription.durationDays} 天，不自动续费。</p>
       <p className="text-sm text-muted-foreground">可用余额：¥ {centsText(state.balance.availableCents)}。年费直接扣除 ¥ {centsText(state.subscription.priceCents)}，不会转为可用余额。</p>
+      {!pending&&state.balance.availableCents<state.subscription.priceCents&&<p role="status" className="text-sm">余额不足，还差 ¥ {centsText(state.subscription.priceCents-state.balance.availableCents)} 才能支付年费。</p>}
       {!state.canPurchase&&<p role="status" className="text-sm">当前账户无购买权限或年服务未开放，请联系平台管理员。</p>}
-      {state.canPurchase&&state.issuanceEnabled!==true&&<p role="status" className="text-sm">当前真实开票尚未启用，可先购买服务资格。365 天从此次购买时计起；发票需等待平台开启后才会处理。</p>}
-      <label className="flex min-h-11 items-center gap-2 text-sm"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={!state.canPurchase||buy.isPending}/>{state.issuanceEnabled===true?'确认从本商户可用余额扣除 100 元年费。':'我已了解预开通和计期说明，确认从商户余额扣除 100 元。'}</label>
+      {state.canPurchase&&state.issuanceEnabled!==true&&<p role="status" className="text-sm">平台全局开票开关当前关闭。付款后可继续维护本商户销方资料并启用客户开票，提交申请仍需通过销方授权核验。服务期从付款时起算 365 天。</p>}
+      <label className="flex min-h-11 items-center gap-2 text-sm"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={!state.canPurchase||buy.isPending}/>{state.issuanceEnabled===true?'确认从本商户可用余额扣除 100 元年费。':'我已了解当前平台开票状态，确认从商户余额扣除 100 元年费。'}</label>
       <Button className="min-h-11" onClick={purchase} disabled={!confirmed||(!state.canPurchase&&!pending)||buy.isPending||(!pending&&state.balance.availableCents<state.subscription.priceCents)}>{buy.isPending?'正在核对开通结果…':pending?'核对原年费请求':state.subscription.active?'续费一年（扣余额100元）':'开通一年（扣余额100元）'}</Button>
     </>}</ConsoleQuery>
     {buy.isError&&<p role="alert" className="text-sm text-destructive">{subscriptionFailure(buy.error)}</p>}

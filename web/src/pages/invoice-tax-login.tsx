@@ -45,7 +45,8 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   const useSaved = verification?.useSaved ?? autoRenew;
   const needsSms = pendingSms || (!!verification && !verification.qrData);
   const showLogin = session.canConfigure && session.providerConfigured && !!session.profile &&
-    (setupRenewal || needsLogin || session.taxLogin?.smsPending || !!verification);
+    (setupRenewal || needsLogin || session.taxLogin?.smsPending
+      || (session.taxLogin?.paused && session.taxLogin.pauseReason !== "face") || !!verification);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -193,7 +194,15 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
   return <section className="space-y-4 rounded-md bg-muted/40 p-4">
     <h3 className="font-medium">{setupRenewal ? "自动续登（可选）" : "数电平台登录"}</h3>
     {showLogin && <form autoComplete="off" onSubmit={login} className="space-y-4">
-      <p className="text-sm text-muted-foreground">{setupRenewal ? renewalHelp : pendingSms ? "自动续登已发送短信，请填写开票员收到的验证码。" : "使用本商户已绑定的开票企业和开票员资料。"}</p>
+      <p className="text-sm text-muted-foreground">{setupRenewal ? renewalHelp : pendingSms
+        ? "自动续登已发送短信，请填写开票员收到的验证码。"
+        : session.taxLogin?.paused && session.taxLogin.pauseReason === "sms"
+          ? "上次短信验证已过期，可使用已保存密码重新发送验证码。"
+          : session.taxLogin?.paused && session.taxLogin.pauseReason === "face"
+            ? "数电平台要求人脸核验。请完成页面下方的核验后，系统会自动检查授权状态。"
+          : session.taxLogin?.paused && session.taxLogin.pauseReason === "provider"
+            ? "自动登录未完成，请确认平台状态后使用已保存密码重新发起验证。"
+            : "使用本商户已绑定的开票企业和开票员资料。"}</p>
       {!pendingSms && <>
         {!useSaved && <label className="block max-w-md space-y-2 text-sm">开票员密码
           <Input ref={password} type="password" autoComplete="off" maxLength={256} required readOnly={!!verification || !!busy} />
@@ -225,12 +234,20 @@ export function InvoiceTaxLogin({ merchantId, session, needsLogin, loginSession,
     </form>}
     {autoRenew && <div className="flex flex-wrap items-center gap-3">
       <span className="text-sm">{session.taxLogin?.paused
-        ? "密码已加密保存。自动续登已暂停，每 15 分钟检查一次，确认登录有效后恢复。"
+        ? session.taxLogin.smsPending ? "密码已加密保存。短信验证码待提交，完成后系统会检查授权并恢复续登。"
+          : session.taxLogin.pauseReason === "face" ? "密码已加密保存。完成数电平台人脸核验后，系统会自动恢复续登。"
+            : session.taxLogin.pauseReason === "provider" ? "密码已加密保存。上次自动登录未完成，请由开票员手动重新验证。"
+            : session.taxLogin.pauseReason === "sms" ? "密码已加密保存。短信验证码已过期，可点击上方按钮重新发送。"
+              : "密码已加密保存。自动续登会每 15 分钟检查状态，并在登录失效时重试。"
         : "已启用加密保存和自动续登，每 15 分钟检查一次登录状态。"}</span>
       <Button type="button" variant="outline" disabled={!!busy} onClick={() => void submit("disable")}>
         {busy === "disable" ? "正在关闭…" : "关闭续登并删除已保存密码"}
       </Button>
     </div>}
+    {autoRenew && session.taxLogin?.lastCheckedAt && <p className="text-xs text-muted-foreground">
+      最近一次自动核验：{new Date(session.taxLogin.lastCheckedAt).toLocaleString()}（平台状态 {session.taxLogin.lastProviderCode ?? "未知"}）
+      {session.taxLogin.loginRecordId ? "，核验编号 " + session.taxLogin.loginRecordId : ""}
+    </p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;

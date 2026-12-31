@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
-import { InvoiceSubscription } from "./invoice-subscription";
 
 type Buyer = { buyerType: "ORGANIZATION" | "INDIVIDUAL"; title: string; taxId: string; email: string; autoInvoice: boolean; version: number };
 type Session = { configured: boolean; enabled: boolean; canConfigure: boolean; canRequest: boolean; csrfToken: string | null; buyer: Buyer | null;
@@ -52,7 +51,6 @@ export function MerchantFeeInvoices({ merchantId, admin }: { merchantId: string;
       {!access.canConfigure && access.buyer && <p className="break-all text-sm">购方：{access.buyer.title}；接收邮箱：{access.buyer.email}</p>}
       {access.canRequest && <FeeRequest merchantId={merchantId} />}
     </>}</ConsoleQuery>
-    <InvoiceSubscription merchantId={merchantId} />
     <FeeReadiness merchantId={merchantId} admin={admin} />
     <ConsoleQuery query={invoices}>{reply => <>
       {!reply.invoices.length && <p className="text-sm text-muted-foreground">暂无平台服务费发票申请。</p>}
