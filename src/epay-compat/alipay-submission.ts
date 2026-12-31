@@ -9,7 +9,7 @@ import { expirationMinutes, orderAcceptsPayment } from "./order-expiration.ts";
 type Database = Pick<AppDatabase, "write">;
 type Intent = { app_id: string; seller_id: string; platform_public_key: string; amount_cents: number | bigint; name: string; created_at: number | bigint };
 
-export function reserveAlipayPrecreate(database: Database, cipher: RuntimeSecretCipher, tradeNo: string, now: number, leaseMs: number, signingKeyFingerprint: string, prepare?: (input: { tradeNo: string; appId: string; sellerId: string; amountCents: number; subject: string; reservedAt: number }) => SignedV3Request, clock: () => number = () => now) {
+export function reserveAlipayPrecreate(database: Database, cipher: RuntimeSecretCipher, tradeNo: string, now: number, leaseMs: number, signingKeyFingerprint: string, prepare?: (input: { tradeNo: string; appId: string; sellerId: string; amountCents: number; subject: string; reservedAt: number; timeoutMinutes: number }) => SignedV3Request, clock: () => number = () => now) {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(tradeNo) || !/^[a-f0-9]{64}$/.test(signingKeyFingerprint) || !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > 120_000 || !Number.isSafeInteger(now + leaseMs)) throw new Error("invalid Alipay submission request");
   return database.write((db) => {
     const reservedAt = clock();
@@ -24,14 +24,16 @@ export function reserveAlipayPrecreate(database: Database, cipher: RuntimeSecret
       JOIN api_client_config client ON client.client_id=site.client_id AND client.enabled=1
       WHERE r.trade_no=? AND b.signing_key_fingerprint=? AND o.status='PENDING' AND o.type_code='alipay' AND o.created_at<=? AND o.updated_at<=? AND i.created_at<=?`).get(tradeNo, signingKeyFingerprint, reservedAt, reservedAt, reservedAt) as Intent | undefined;
     if (!intent) throw new Error("Alipay order is unavailable for submission");
-    if (!orderAcceptsPayment(intent.created_at, reservedAt, expirationMinutes(db, cipher))) throw new Error("Alipay order is expired or unavailable for submission");
+    const orderExpirationMinutes = expirationMinutes(db, cipher);
+    if (!orderAcceptsPayment(intent.created_at, reservedAt, orderExpirationMinutes)) throw new Error("Alipay order is expired or unavailable for submission");
+    const timeoutMinutes = Math.ceil((Number(intent.created_at) + orderExpirationMinutes * 60_000 - reservedAt) / 60_000);
     let platformKey;
     try { platformKey = createPublicKey(intent.platform_public_key); }
     catch (cause) { throw new Error("invalid Alipay platform public key", { cause }); }
     if (platformKey.asymmetricKeyType !== "rsa" || (platformKey.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) throw new Error("invalid Alipay platform public key");
     const amountCents = Number(intent.amount_cents);
     validateAlipayPrecreateOrder({ tradeNo, amountCents, subject: intent.name });
-    const request = prepare?.({ tradeNo, appId: intent.app_id, sellerId: intent.seller_id, amountCents, subject: intent.name, reservedAt });
+    const request = prepare?.({ tradeNo, appId: intent.app_id, sellerId: intent.seller_id, amountCents, subject: intent.name, reservedAt, timeoutMinutes });
     const attemptId = randomUUID(), leaseToken = randomUUID();
     const inserted = db.prepare("INSERT INTO epay_alipay_submissions VALUES (?,?,'IN_FLIGHT',?,?,?,?) ON CONFLICT(trade_no) DO NOTHING").run(tradeNo, attemptId, leaseToken, reservedAt + leaseMs, reservedAt, reservedAt);
     if (Number(inserted.changes) !== 1) throw new Error("Alipay order already submitted or requires reconciliation");

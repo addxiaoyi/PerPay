@@ -2,6 +2,8 @@ import { useWorkspace } from "@/workspace";
 import { actualPageAddress } from "@/lib/navigation-selection";
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useEffect,
   useRef,
@@ -11,7 +13,6 @@ import {
 } from "react";
 import { useLocation, useMatch } from "react-router";
 import { ScanLine } from "lucide-react";
-import { TestPaymentDialog } from "@/pages/TestPayment";
 import {
   TestPaymentRequestContext,
   useTestPaymentRequest,
@@ -19,6 +20,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { usePageActionMenu } from "@/components/page-header-actions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+
+const TestPaymentDialog = lazy(() =>
+  import("@/pages/TestPayment").then((module) => ({
+    default: module.TestPaymentDialog,
+  })),
+);
 
 const TestPaymentContext = createContext<
   ((trigger: HTMLButtonElement) => void) | null
@@ -48,15 +55,17 @@ export function TestPaymentProvider({ children }: { children: ReactNode }) {
       <TestPaymentRequestContext value={request}>
         {children}
         {started && !standalone && (
-          <TestPaymentDialog
-            open={open}
-            onOpenChange={setOpen}
-            finalFocus={() =>
-              trigger.current?.isConnected
-                ? trigger.current
-                : document.getElementById("main-content")
-            }
-          />
+          <Suspense fallback={null}>
+            <TestPaymentDialog
+              open={open}
+              onOpenChange={setOpen}
+              finalFocus={() =>
+                trigger.current?.isConnected
+                  ? trigger.current
+                  : document.getElementById("main-content")
+              }
+            />
+          </Suspense>
         )}
       </TestPaymentRequestContext>
     </TestPaymentContext>

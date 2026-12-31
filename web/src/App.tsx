@@ -32,7 +32,6 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { isGlobalNavigationPage, navigationSection, type NavigationSection } from "@/lib/navigation-selection";
 import { SiteHeader } from "@/components/site-header";
 import { TestPaymentProvider } from "@/components/test-payment-provider";
-import TestPayment from "@/pages/TestPayment";
 import { ErrorNotice, Loading } from "@/components/request-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/toast";
@@ -382,7 +381,10 @@ export const appRoutes = createRoutesFromElements(
         Component: (await import("./pages/System")).default,
       })}
     />
-    <Route path="test-payment" element={<TestPayment />} />
+    <Route
+      path="test-payment"
+      lazy={async () => ({ Component: (await import("@/pages/TestPayment")).default })}
+    />
     <Route path="login" element={<Navigate to="/" replace />} />
     <Route path="setup" element={<Navigate to="/settings" replace />} />
     <Route

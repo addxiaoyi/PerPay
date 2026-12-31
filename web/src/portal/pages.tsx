@@ -49,14 +49,32 @@ export function PortalOperationPage({ section }: { section: string }) {
   </CardContent></Card>;
 }
 
+type PaymentRecovery = {
+  pending: number;
+  notQueued: number;
+  notQueuedOlder24h: number;
+  notQueuedOlder7d: number;
+  providerPending: number;
+  providerPendingOlder24h: number;
+  providerPendingOlder7d: number;
+  providerNotFound: number;
+  providerReview: number;
+  withoutObservation: number;
+  overdue: number;
+  failed: number;
+  stalled: number;
+  invalid: number;
+};
+
 type Health = {
   observedAt: number;
   sourceSync: { ok: boolean; appliedAt: number | null };
-  payments: { confirmed: number; inconsistent: number; unconfirmedLedger: number; unconfirmedCallbacks: number };
-  paymentRecovery?: { pending: number; overdue: number; stalled: number; invalid: number };
-  callbacks?: { failed: number; delayed: number; awaitingMerchant: number };
-  refunds: { inconsistent: number };
-  settlements: { inconsistent: number };
+  payments: { confirmed: number; inconsistent: number; unconfirmedLedger: number; unconfirmedCallbacks: number; intentPaidWithoutConfirmation: number };
+  paymentRecovery?: PaymentRecovery;
+  callbacks?: { total: number; delivered: number; failed: number; delayed: number; awaitingMerchant: number };
+  refunds: { refunds: number; pending: number; uncertain: number; inconsistent: number };
+  settlements: { settlements: number; pending: number; inconsistent: number };
+  payouts: { total: number; processing: number; overdue: number; inconsistent: number };
   channels: Array<{ provider: string; product: string; enabled: boolean }>;
   invoiceEnabled: boolean;
 };
@@ -65,15 +83,40 @@ export function PortalSystemPage() {
   const health = useQuery({ queryKey: ["merchant-console", params.merchantId, "portal-system"], queryFn: ({ signal }) => merchantRequest<Health>("portal/system", params, signal), retry: false, refetchInterval: 30000 });
   return <ConsoleQuery query={health}>{value => <div className="space-y-6">
     <Card><CardHeader><CardTitle>运行状态</CardTitle></CardHeader><CardContent><dl className="grid gap-6 sm:grid-cols-2">
-      <Status label="历史数据同步" value={value.sourceSync.ok ? "同步正常" : "同步超期或待核对"} />
-      <Status label="支付与账本核对" value={value.payments.inconsistent + value.payments.unconfirmedLedger + value.payments.unconfirmedCallbacks === 0 ? "无差异" : "存在差异，请检查"} />
-      {value.paymentRecovery && <Status label="官方查单" value={`待核对 ${value.paymentRecovery.pending} 笔，超期 ${value.paymentRecovery.overdue} 笔，停滞 ${value.paymentRecovery.stalled} 笔，数据异常 ${value.paymentRecovery.invalid} 笔`} />}
-      {value.callbacks && <Status label="商户回调" value={`失败 ${value.callbacks.failed} 笔，超期 ${value.callbacks.delayed} 笔，等待重试超过 10 分钟 ${value.callbacks.awaitingMerchant} 笔`} />}
-      <Status label="退款与结算核对" value={value.refunds.inconsistent + value.settlements.inconsistent === 0 ? "无差异" : "存在差异，请检查"} />
+      <Status label="历史数据同步" value={value.sourceSync.appliedAt === null ? "暂无同步记录" : `${value.sourceSync.ok ? "正常" : "待核对"}，最近同步 ${dateText(value.sourceSync.appliedAt)}`} />
+      <Status label="支付与账本核对" value={`已确认 ${value.payments.confirmed} 笔，${discrepancies(value.payments.inconsistent + value.payments.unconfirmedLedger + value.payments.unconfirmedCallbacks + value.payments.intentPaidWithoutConfirmation)}`} />
+      {value.callbacks && <Status label="商户回调" value={`已送达 ${value.callbacks.delivered}/${value.callbacks.total} 笔，失败 ${value.callbacks.failed} 笔，调度超期 ${value.callbacks.delayed} 笔，未送达超过 10 分钟 ${value.callbacks.awaitingMerchant} 笔`} />}
+      <Status label="退款" value={`共 ${value.refunds.refunds} 笔，待处理 ${value.refunds.pending} 笔，渠道结果未确认 ${value.refunds.uncertain} 笔，${discrepancies(value.refunds.inconsistent)}`} />
+      <Status label="结算" value={`共 ${value.settlements.settlements} 笔，待处理 ${value.settlements.pending} 笔，${discrepancies(value.settlements.inconsistent)}`} />
+      <Status label="渠道打款" value={`共 ${value.payouts.total} 笔，处理中 ${value.payouts.processing} 笔，超期 ${value.payouts.overdue} 笔，${discrepancies(value.payouts.inconsistent)}`} />
       <Status label="开票服务" value={value.invoiceEnabled ? "已开启" : "已关闭"} />
       <Status label="最近检查" value={dateText(value.observedAt)} />
     </dl></CardContent></Card>
+    {value.paymentRecovery && <Card><CardHeader><CardTitle>渠道查单</CardTitle></CardHeader><CardContent className="space-y-5"><dl className="grid gap-6 sm:grid-cols-2">
+      <Status label="查单队列" value={`共 ${value.paymentRecovery.pending} 笔，超期 ${value.paymentRecovery.overdue} 笔，连续失败 ${value.paymentRecovery.stalled} 笔，数据异常 ${value.paymentRecovery.invalid} 笔`} />
+      {value.paymentRecovery.notQueued !== undefined && <Status label="未进入渠道查单队列" value={`共 ${value.paymentRecovery.notQueued} 笔，满 24 小时 ${value.paymentRecovery.notQueuedOlder24h} 笔，满 7 天 ${value.paymentRecovery.notQueuedOlder7d} 笔`} />}
+      {value.paymentRecovery.withoutObservation !== undefined && <>
+        <Status label="渠道确认待付款" value={`共 ${value.paymentRecovery.providerPending} 笔，满 24 小时 ${value.paymentRecovery.providerPendingOlder24h} 笔，满 7 天 ${value.paymentRecovery.providerPendingOlder7d} 笔`} />
+        <Status label="其他查单结果" value={`渠道未查到 ${value.paymentRecovery.providerNotFound} 笔，渠道状态待核对 ${value.paymentRecovery.providerReview} 笔，尚无分类结果 ${value.paymentRecovery.withoutObservation} 笔`} />
+      </>}
+    </dl><nav aria-label="按查单结果查看订单" className="grid gap-2 border-t pt-4 sm:grid-cols-2 xl:grid-cols-3">
+      {[
+        ["awaiting_buyer", "渠道待付款", value.paymentRecovery.providerPending],
+        ["not_found", "渠道查无此单", value.paymentRecovery.providerNotFound],
+        ["review", "渠道状态待核对", value.paymentRecovery.providerReview],
+        ["unclassified", "尚无分类", value.paymentRecovery.withoutObservation],
+        ["not_queued", "未进入查单队列", value.paymentRecovery.notQueued],
+        ["failed", "最近查单失败", value.paymentRecovery.failed],
+        ["overdue", "查单超期", value.paymentRecovery.overdue],
+        ["stalled", "连续失败", value.paymentRecovery.stalled],
+        ["invalid", "查单数据异常", value.paymentRecovery.invalid],
+      ].map(([queryClass, label, count]) => <Link key={queryClass} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm hover:bg-muted" to={'/orders?queryClass=' + queryClass}>
+        <span>查看{label}</span><span className="tabular-nums text-muted-foreground">{count}</span>
+      </Link>)}
+    </nav></CardContent></Card>}
     <Card><CardHeader><CardTitle>支付通道</CardTitle></CardHeader><CardContent><ul className="divide-y">{value.channels.map((channel, index) => <li className="flex justify-between gap-4 py-4" key={`${channel.provider}:${index}`}><span>{channel.provider === "ALIPAY" ? "支付宝" : channel.provider === "WECHAT" ? "微信支付" : "支付通道"} · {({ NATIVE: "扫码收款", WAP: "手机网页", PAGE: "网页支付", PC: "电脑网页", JSAPI: "公众号支付", PRECREATE: "扫码收款" })[channel.product.toUpperCase()] ?? "已保存配置"}</span><span className="text-sm text-muted-foreground">{channel.enabled ? "已启用" : "未启用"}</span></li>)}</ul></CardContent></Card>
   </div>}</ConsoleQuery>;
 }
 function Status({ label, value }: { label: string; value: string }) { return <div><dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-2 font-medium">{value}</dd></div>; }
+
+function discrepancies(count: number) { return count === 0 ? "无差异" : `${count} 项差异`; }

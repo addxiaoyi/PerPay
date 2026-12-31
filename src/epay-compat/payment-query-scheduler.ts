@@ -1,7 +1,7 @@
 import type { AppDatabase } from "../database/database.ts";
 import { completePaymentQuery, reservePaymentQuery, type QueryJob, type QueryProvider } from "./payment-query-jobs.ts";
 
-type QueryOutcome = { paymentConfirmed: boolean };
+type QueryOutcome = { paymentConfirmed: boolean; tradeStatus?: string };
 type Options = {
   database: Pick<AppDatabase, "write">;
   query: Readonly<Record<QueryProvider, (tradeNo: string) => Promise<QueryOutcome>>>;
@@ -79,15 +79,17 @@ export class EPayPaymentQueryScheduler {
 
   async #query(job: QueryJob): Promise<void> {
     let outcome: "pending" | "confirmed" | "failed";
+    let tradeStatus: string | undefined;
     try {
       const payment = await this.#options.query[job.provider](job.tradeNo);
       outcome = payment.paymentConfirmed ? "confirmed" : "pending";
+      tradeStatus = payment.tradeStatus;
     } catch {
       outcome = "failed";
       this.#lastFailureAt = this.#now();
       this.#failures++;
       this.#options.onError("epay_payment_query_failed");
     }
-    completePaymentQuery(this.#options.database, job, outcome, this.#now());
+    completePaymentQuery(this.#options.database, job, outcome, this.#now(), tradeStatus);
   }
 }

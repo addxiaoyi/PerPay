@@ -11,8 +11,8 @@ import { adminMountPath } from "@/admin-base";
 import { PortalContext, portalLabels, type PortalContextValue } from "./context";
 import "./portal.css";
 import { usePortalAccess } from "./use-portal-access";
+import { portalMode } from "./mode";
 
-export function portalMode(): "admin" | "merchant" { return document.querySelector('meta[name="perpay-portal"]')?.getAttribute("content") === "merchant" ? "merchant" : "admin"; }
 const merchantLinks = [
   ["/topups", "余额充值", WalletCards], ["/docs", "功能文档", BookOpen],
   ["/", "账户概览", LayoutDashboard], ["/collect", "创建收款", CreditCard], ["/orders", "我的订单", ClipboardList], ["/notifications", "收款通知", Bell],

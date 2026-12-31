@@ -1,10 +1,5 @@
 import { createRoutesFromElements, Navigate, Route, useSearchParams } from "react-router";
-import { PortalShell, portalMode } from "./shell";
-import { PortalOverviewPage } from "./overview";
-import { PortalRecordsPage } from "./records";
-import { PortalMerchantsPage, PortalOperationPage, PortalSystemPage } from "./pages";
-import { PortalWiki } from "./wiki-page";
-import { MerchantBalanceCheckout } from "@/pages/merchant-balance-checkout";
+import { portalMode } from "./mode";
 
 function LegacyWorkspace() {
   const [query] = useSearchParams();
@@ -13,25 +8,25 @@ function LegacyWorkspace() {
 }
 export function portalRoutes() {
   const admin = portalMode() === "admin";
-  return createRoutesFromElements(<Route element={<PortalShell />} errorElement={<PortalFailure />}>
-    <Route index element={<PortalOverviewPage />} />
-    <Route path="orders" element={<PortalRecordsPage kind="orders" />} />
-    <Route path="notifications" element={<PortalRecordsPage kind="notifications" />} />
-    <Route path="ledger" element={<PortalRecordsPage kind="ledger" />} />
-    <Route path="tasks" element={<PortalOverviewPage tasksOnly />} />
-    <Route path="balance-pay" element={<MerchantBalanceCheckout />} />
-    <Route path="docs" element={<PortalWiki />} />
+  return createRoutesFromElements(<Route lazy={async () => ({ Component: (await import("./shell")).PortalShell })} errorElement={<PortalFailure />}>
+    <Route index lazy={async () => ({ Component: (await import("./overview")).PortalOverviewPage })} />
+    <Route path="orders" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="orders" /> }; }} />
+    <Route path="notifications" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="notifications" /> }; }} />
+    <Route path="ledger" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="ledger" /> }; }} />
+    <Route path="tasks" lazy={async () => { const { PortalOverviewPage } = await import("./overview"); return { Component: () => <PortalOverviewPage tasksOnly /> }; }} />
+    <Route path="balance-pay" lazy={async () => ({ Component: (await import("@/pages/merchant-balance-checkout")).MerchantBalanceCheckout })} />
+    <Route path="docs" lazy={async () => ({ Component: (await import("./wiki-page")).PortalWiki })} />
     {admin ? <>
-      <Route path="merchants" element={<PortalMerchantsPage />} />
-      <Route path="system" element={<PortalSystemPage />} />
-      <Route path="refunds" element={<PortalRecordsPage kind="refunds" />} />
-      <Route path="settlements" element={<PortalRecordsPage kind="settlements" />} />
-      { ["management", "enrollment"].map(section => <Route key={section} path={section} element={<PortalOperationPage section={section} />} />) }
+      <Route path="merchants" lazy={async () => ({ Component: (await import("./pages")).PortalMerchantsPage })} />
+      <Route path="system" lazy={async () => ({ Component: (await import("./pages")).PortalSystemPage })} />
+      <Route path="refunds" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="refunds" /> }; }} />
+      <Route path="settlements" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="settlements" /> }; }} />
+      { ["management", "enrollment"].map(section => <Route key={section} path={section} lazy={async () => { const { PortalOperationPage } = await import("./pages"); return { Component: () => <PortalOperationPage section={section} /> }; }} />) }
       <Route path="merchant-workspace" element={<LegacyWorkspace />} />
-      <Route path="merchants/:merchantId/overview" element={<PortalOverviewPage scoped />} />
-      { ["orders", "notifications", "ledger"].map(kind => <Route key={kind} path={`merchants/:merchantId/${kind}`} element={<PortalRecordsPage kind={kind as "orders" | "notifications" | "ledger"} scoped />} />) }
-      { ["adjustments", "fee", "refunds", "settlements", "payouts", "topups", "invoices", "keys", "profile", "members"].map(section => <Route key={section} path={`merchants/:merchantId/${section}`} element={<PortalOperationPage section={section} />} />) }
-    </> : ["collect", "topups", "refunds", "settlements", "invoices", "fee", "payouts", "keys", "profile"].map(section => <Route key={section} path={section} element={<PortalOperationPage section={section} />} />)}
+      <Route path="merchants/:merchantId/overview" lazy={async () => { const { PortalOverviewPage } = await import("./overview"); return { Component: () => <PortalOverviewPage scoped /> }; }} />
+      { ["orders", "notifications", "ledger"].map(kind => <Route key={kind} path={`merchants/:merchantId/${kind}`} lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind={kind as "orders" | "notifications" | "ledger"} scoped /> }; }} />) }
+      { ["adjustments", "fee", "refunds", "settlements", "payouts", "topups", "invoices", "keys", "profile", "members"].map(section => <Route key={section} path={`merchants/:merchantId/${section}`} lazy={async () => { const { PortalOperationPage } = await import("./pages"); return { Component: () => <PortalOperationPage section={section} /> }; }} />) }
+    </> : ["collect", "topups", "refunds", "settlements", "invoices", "fee", "payouts", "keys", "profile"].map(section => <Route key={section} path={section} lazy={async () => { const { PortalOperationPage } = await import("./pages"); return { Component: () => <PortalOperationPage section={section} /> }; }} />)}
     <Route path="*" element={<div role="alert" className="rounded-xl border p-8">页面不存在，请使用侧栏进入所需功能。</div>} />
   </Route>);
 }

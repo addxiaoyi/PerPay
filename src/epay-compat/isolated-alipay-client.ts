@@ -2,7 +2,7 @@ import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import type { AppDatabase } from "../database/database.ts";
 import type { V3Transport } from "../infrastructure/alipay/types.ts";
 import { RuntimeSecretCipher } from "../settings/crypto.ts";
-import { buildAlipayPrecreate, validateAlipayNotifyUrl, verifyAlipayPrecreate } from "./alipay-precreate.ts";
+import { alipayTimeoutExpress, buildAlipayPrecreate, validateAlipayNotifyUrl, verifyAlipayPrecreate } from "./alipay-precreate.ts";
 import { markAlipaySubmissionUncertain, reserveAlipayPrecreate } from "./alipay-submission.ts";
 
 const LEASE_MS = 30_000;
@@ -23,8 +23,10 @@ export async function submitIsolatedAlipayPrecreate(options: { database: Databas
   const cipher = new RuntimeSecretCipher(options.masterKey, options.database.instanceId());
   const clock = options.clock ?? Date.now;
   const now = clock();
-  const reservation = reserveAlipayPrecreate(options.database, cipher, options.tradeNo, now, LEASE_MS, fingerprint, (order) =>
-    buildAlipayPrecreate({ ...order, notifyUrl: options.notifyUrl }, { appId: order.appId, privateKey: options.privateKey, appCertSn: options.appCertSn, alipayRootCertSn: options.alipayRootCertSn, clock: () => order.reservedAt }), clock);
+  const reservation = reserveAlipayPrecreate(options.database, cipher, options.tradeNo, now, LEASE_MS, fingerprint, (order) => {
+    const timeoutExpress = alipayTimeoutExpress(order.timeoutMinutes);
+    return buildAlipayPrecreate({ ...order, notifyUrl: options.notifyUrl, timeoutExpress }, { appId: order.appId, privateKey: options.privateKey, appCertSn: options.appCertSn, alipayRootCertSn: options.alipayRootCertSn, clock: () => order.reservedAt });
+  }, clock);
   try {
     if (!reservation.request) throw new Error("Alipay signed request unavailable");
     const response = await options.transport.request(reservation.request, { timeoutMilliseconds: TIMEOUT_MS });

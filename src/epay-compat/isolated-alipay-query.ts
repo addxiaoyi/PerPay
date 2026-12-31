@@ -14,6 +14,9 @@ type QueryBinding = { app_id: string; seller_id: string; platform_public_key: st
 const TIMEOUT_MS = 10_000;
 
 type QueryOptions = { database: Database; tradeNo: string; privateKey: KeyObject | string; transport: V3Transport; appCertSn?: string; alipayRootCertSn?: string; account?: AlipayQueryAccount; clock?: () => number };
+type ExpiryOptions = { masterKey: Uint8Array; instanceId: string };
+type ConfirmQueryOptions = Omit<QueryOptions, "database"> & { database: Pick<AppDatabase, "read" | "write">; absentOrderExpiry?: ExpiryOptions };
+type AlipayQueryConfirmation = ReturnType<typeof confirmAlipayQueryInTransaction>;
 
 function readBinding(database: Database, tradeNo: string): QueryBinding | undefined {
   return database.read((db) => db.prepare(`SELECT i.app_id, i.seller_id, i.platform_public_key, b.signing_key_fingerprint, i.merchant_id, i.amount_cents
@@ -41,7 +44,7 @@ export async function queryIsolatedAlipaySubmission(options: QueryOptions) {
 }
 
 // The configured signer is rechecked after the network await, in the confirmation transaction.
-export async function queryAndConfirmAlipaySubmission(options: Omit<QueryOptions, "database"> & { database: Pick<AppDatabase, "read" | "write">; absentOrderExpiry?: { masterKey: Uint8Array; instanceId: string } }) {
+export async function queryAndConfirmAlipaySubmission(options: ConfirmQueryOptions): Promise<AlipayQueryConfirmation> {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(options.tradeNo)) throw new Error("invalid Alipay query order");
   const binding = readBinding(options.database, options.tradeNo);
   const fingerprint = alipaySigningFingerprint(options.privateKey);
@@ -53,13 +56,22 @@ export async function queryAndConfirmAlipaySubmission(options: Omit<QueryOptions
   const request = buildAlipayTradeQuery(options.tradeNo, { appId: binding.app_id, privateKey: options.privateKey, ...(options.appCertSn ? { appCertSn: options.appCertSn } : {}), ...(options.alipayRootCertSn ? { alipayRootCertSn: options.alipayRootCertSn } : {}), ...(options.clock ? { clock: options.clock } : {}) });
   const response = await options.transport.request(request, { timeoutMilliseconds: TIMEOUT_MS });
   const now = (options.clock ?? Date.now)();
-  return options.database.write(sql => {
+  const confirmation = options.database.write(sql => {
     const current = readBinding({ read: operation => operation(sql) }, options.tradeNo);
     if (!current || current.app_id !== binding.app_id || current.seller_id !== binding.seller_id || current.platform_public_key !== binding.platform_public_key || current.signing_key_fingerprint !== fingerprint || current.merchant_id !== binding.merchant_id || current.amount_cents !== binding.amount_cents) throw new Error("Alipay query binding changed");
     const submission = sql.prepare("SELECT state,started_at FROM epay_alipay_submissions WHERE trade_no=?").get(options.tradeNo);
     if (!submission || !Number.isSafeInteger(now) || now < Number(submission.started_at)) throw new Error("Alipay query submission is invalid");
     const confirmation = confirmAlipayQueryInTransaction(sql, options.tradeNo, response, now, options.account);
     if (!confirmation.paymentConfirmed) {
+      if (confirmation.tradeStatus === "TRADE_CLOSED") {
+        const closed = sql.prepare("UPDATE epay_orders SET status='CLOSED',updated_at=? WHERE trade_no=? AND status='PENDING' AND paid_at IS NULL AND api_trade_no IS NULL AND NOT EXISTS(SELECT 1 FROM epay_alipay_confirmations c WHERE c.trade_no=epay_orders.trade_no) AND NOT EXISTS(SELECT 1 FROM epay_balance_ledger l WHERE l.entry_id='epay_payment:' || epay_orders.trade_no) AND NOT EXISTS(SELECT 1 FROM epay_callback_jobs j WHERE j.trade_no=epay_orders.trade_no)")
+          .run(now, options.tradeNo);
+        if (Number(closed.changes) === 1) appendAuditEvent(sql, {
+          occurredAt: now, actorType: "SYSTEM", actorId: "payment-query", action: "epay.order.closed", outcome: "SUCCESS",
+          subjectType: "epay_order", subjectId: options.tradeNo,
+          details: { provider: "alipay", observedState: "TRADE_CLOSED", signatureVerified: true },
+        });
+      }
       if (confirmation.tradeStatus === "TRADE_NOT_EXIST" && options.absentOrderExpiry) {
         const cipher = new RuntimeSecretCipher(options.absentOrderExpiry.masterKey, options.absentOrderExpiry.instanceId);
         // A signed missing trade can retire only an expired attempt that never exposed a payment link.
@@ -84,4 +96,5 @@ export async function queryAndConfirmAlipaySubmission(options: Omit<QueryOptions
     if (Number(changed.changes) !== 1) throw new Error("Alipay query submission changed");
     return confirmation;
   });
+  return confirmation;
 }

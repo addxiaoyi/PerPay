@@ -5,7 +5,8 @@ import { auditConfirmedPayments } from "../src/epay-compat/confirmation-audit.ts
 import { auditNativeRefunds } from "../src/epay-compat/refund-audit.ts";
 import { readLiveBalance } from "../src/epay-compat/live-balance.ts";
 import { auditNativeSettlements } from "../src/epay-compat/settlement-workflow.ts";
-import { auditPaymentQueries } from "../src/epay-compat/payment-query-jobs.ts";
+import { auditPayouts } from "../src/epay-compat/payout-audit.ts";
+import { auditPaymentQueries, auditUnqueuedPayments } from "../src/epay-compat/payment-query-jobs.ts";
 import { callbackHealth } from "../src/epay-compat/callback-health.ts";
 import { sourceSynchronizationReady } from "../src/epay-compat/source-sync-status.ts";
 
@@ -19,7 +20,8 @@ try {
   const merchants = sql.prepare("SELECT merchant_id FROM epay_balance_openings ORDER BY merchant_id").all();
   for (const merchant of merchants) readLiveBalance(sql, Number(merchant.merchant_id));
   const now = Date.now();
-  const paymentRecovery = auditPaymentQueries(sql, now);
+  const payouts = auditPayouts(sql, now);
+  const paymentRecovery = { ...auditPaymentQueries(sql, now), ...auditUnqueuedPayments(sql, now) };
   const callback = callbackHealth(sql, now);
   const sync = JSON.parse(String(sql.prepare("SELECT value FROM system_metadata WHERE key='epay_source_sync'").get()?.value));
   const sourceSyncReady = sourceSynchronizationReady(sql, now);
@@ -31,12 +33,12 @@ try {
     FROM epay_orders o WHERE o.status='PENDING' AND
       (EXISTS(SELECT 1 FROM epay_alipay_submissions a WHERE a.trade_no=o.trade_no) OR EXISTS(SELECT 1 FROM epay_wechat_submissions w WHERE w.trade_no=o.trade_no))`).get(now - 24 * 60 * 60 * 1000, now - 60000)!;
   const financialHealthy = payment.inconsistent === 0 && ledgerProofErrors === 0 &&
-    refunds.inconsistent === 0 && settlements.inconsistent === 0 && callback.failed === 0 && callback.delayed === 0 && sourceSyncReady;
+    refunds.inconsistent === 0 && settlements.inconsistent === 0 && payouts.inconsistent === 0 && callback.failed === 0 && callback.delayed === 0 && sourceSyncReady;
   const healthy = financialHealthy && paymentRecovery.healthy && Number(submission.unresolved) === 0 && Number(submission.missingPaymentDetails) === 0;
   const report = { healthy, financialHealthy, observedAt: new Date(now).toISOString(), schema: Number(sql.prepare("SELECT max(version) v FROM schema_migrations").get()?.v),
     submissions: Object.fromEntries(Object.entries(submission).map(([key, value]) => [key, Number(value)])),
     merchantsBalanced: merchants.length, nativePayments: payment.confirmed, inconsistentPayments: payment.inconsistent, paymentRecovery,
-    callbacks: callback, refunds, settlements,
+    callbacks: callback, refunds, settlements, payouts,
     preservedOrders: Number(sql.prepare("SELECT count(*) n FROM epay_orders").get()?.n),
     preservedInvoices: Number(sql.prepare("SELECT count(*) n FROM epay_invoices").get()?.n),
     quarantinedOrders: Number(sql.prepare("SELECT count(*) n FROM epay_orders o WHERE NOT EXISTS(SELECT 1 FROM epay_merchant_bindings b WHERE b.epay_merchant_id=o.merchant_id)").get()?.n),

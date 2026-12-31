@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AppDatabase } from "../database/database.ts";
 import { RuntimeSecretCipher } from "../settings/crypto.ts";
 import { alipaySigningFingerprint } from "./isolated-alipay-client.ts";
+import { alipayTimeoutExpress } from "./alipay-precreate.ts";
 import { requireAlipayQueryAccount, type AlipayQueryAccount } from "./alipay-query-account.ts";
 import { issueCheckoutToken } from "./isolated-checkout-status.ts";
 import { expirationMinutes, orderAcceptsPayment } from "./order-expiration.ts";
@@ -56,6 +57,7 @@ export function prepareAlipayWebPayment(options: AlipayWebOptions, tradeNo: stri
     if (sql.prepare("SELECT 1 FROM epay_alipay_submissions WHERE trade_no=?").get(tradeNo)) throw new Error("Alipay order already submitted by another product");
     const amount = Number(intent.amount_cents), merchantId = Number(intent.merchant_id);
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("invalid Alipay web amount");
+    const timeoutExpress = alipayTimeoutExpress((Number(intent.created_at) + minutes * 60000 - now) / 60000);
     const token = issueCheckoutToken(options.masterKey, options.database.instanceId(), tradeNo, merchantId, now);
     const timestamp = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ");
     // TokenRouter opts in through the signed EPay order. Alipay renders the
@@ -67,7 +69,7 @@ export function prepareAlipayWebPayment(options: AlipayWebOptions, tradeNo: stri
       return_url: `${options.returnBase}?token=${encodeURIComponent(token)}`,
       biz_content: JSON.stringify({ out_trade_no: tradeNo, seller_id: String(intent.seller_id), total_amount: `${Math.floor(amount / 100)}.${String(amount % 100).padStart(2, "0")}`,
         ...(inlineQR ? { qr_pay_mode: "4", qrcode_width: "200" } : {}),
-        subject: String(intent.name), product_code: intent.product === "wap" ? "QUICK_WAP_WAY" : "FAST_INSTANT_TRADE_PAY", timeout_express: `${Math.max(1, Math.ceil((Number(intent.created_at) + minutes * 60000 - now) / 60000))}m` }),
+        subject: String(intent.name), product_code: intent.product === "wap" ? "QUICK_WAP_WAY" : "FAST_INSTANT_TRADE_PAY", timeout_express: timeoutExpress }),
     };
     if (options.appCertSn || options.alipayRootCertSn) {
       if (!options.appCertSn || !options.alipayRootCertSn) throw new Error("incomplete Alipay certificate serials");
