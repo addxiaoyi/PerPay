@@ -8,7 +8,7 @@ function LegacyWorkspace() {
 }
 export function portalRoutes() {
   const admin = portalMode() === "admin";
-  return createRoutesFromElements(<Route lazy={async () => ({ Component: (await import("./shell")).PortalShell })} errorElement={<PortalFailure />}>
+  return createRoutesFromElements(<Route lazy={async () => ({ Component: (await import("./shell")).PortalShell })} hydrateFallbackElement={<main className="mx-auto flex min-h-svh max-w-md items-center justify-center p-6" role="status">正在加载商户工作台…</main>} errorElement={<PortalFailure />}>
     <Route index lazy={async () => ({ Component: (await import("./overview")).PortalOverviewPage })} />
     <Route path="orders" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="orders" /> }; }} />
     <Route path="notifications" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="notifications" /> }; }} />

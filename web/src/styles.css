@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 @import "./vendor/shadcn-tailwind.css";
 @custom-variant dark (&:is(.dark *));
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 @theme inline {
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",

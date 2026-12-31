@@ -9,7 +9,6 @@
     const resolved = preference === "system" ? media.matches ? "dark" : "light" : preference;
     document.documentElement.classList.toggle("dark", resolved === "dark");
     document.documentElement.dataset.theme = resolved;
-    document.documentElement.style.colorScheme = resolved;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#0a0a0a" : "#ffffff");
     for (const listener of listeners) listener();
   }

@@ -535,8 +535,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnvironment> {
     }
     const portal = dependencies.merchantWorkspace ? (path.startsWith("/merchant") ? "merchant" : "admin") : null;
     const portalMeta = portal ? `<meta name="perpay-portal" content="${portal}" /><meta name="perpay-router-base" content="${withBasePath(basePath, `/${portal}/`)}" />` : "";
+    const cspMeta = `<meta name="perpay-csp-nonce" content="${context.get("cspNonce")}">`;
     return context.html(adminFrontend.render(dependencies.identity.isInitialized(), publicSystemName(dependencies), dependencies.config.setupTokenEnabled)
-      .replace("</head>", `${portalMeta}</head>`).replace("<html", dependencies.demoMode ? '<html data-perpay-demo="readonly"' : "<html"));
+      .replace("</head>", `${portalMeta}${cspMeta}</head>`).replace("<html", dependencies.demoMode ? '<html data-perpay-demo="readonly"' : "<html"));
   };
   app.get("/admin", (context) => context.redirect(withBasePath(basePath, "/admin/") + new URL(context.req.url).search, 308));
   app.get("/admin/*", serveAdmin);

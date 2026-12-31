@@ -81,6 +81,19 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     roles.set(request, session.access.role);
     return session;
   };
+
+  const logTaxLoginStateFailure = (error: unknown) => {
+    const knownMessage = error instanceof Error && [
+      "invalid tax login storage",
+      "invalid tax login record",
+      "runtime secret epay:config:fa-piao:tax-login could not be decrypted",
+      "runtime secret epay:config:fa-piao:face could not be decrypted",
+    ].includes(error.message) ? error.message : undefined;
+    const errorCode = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+      && /^[A-Z0-9_-]{1,64}$/.test(error.code) ? error.code : undefined;
+    console.error("tax login state unavailable", { errorType: error instanceof Error ? error.name : "unknown",
+      ...(knownMessage ? { reason: knownMessage } : {}), ...(errorCode ? { errorCode } : {}) });
+  };
   const service = createInvoiceService({ database: options.database, provider: options.provider ?? unavailableProvider,
     ...(options.permanentInvoiceMerchantIds ? { permanentInvoiceMerchantIds: options.permanentInvoiceMerchantIds } : {}),
     canIssue: access => options.enabled && (options.globalIssuanceEnabled !== false || options.permanentInvoiceMerchantIds?.includes(access.merchantId) === true),
@@ -99,7 +112,9 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     if (error instanceof ZodError) return context.json({ ok: false, code: "invoice_invalid", error: "请核对开票资料、税号、税目和税率。" }, 400);
     if (error instanceof InvoiceError) return context.json({ ok: false,
       ...invoiceErrorView(error.code, messages[error.code] ?? "开票操作未完成，请核对当前商户、订单和申请状态。", roles.get(context.req.raw)) }, error.status);
-    console.error("invoice route failed", { path: context.req.path, errorType: error.name });
+    const errorCode = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+      && /^[A-Z0-9_-]{1,64}$/.test(error.code) ? error.code : undefined;
+    console.error("invoice route failed", { path: context.req.path, errorType: error.name, ...(errorCode ? { errorCode } : {}) });
     return context.json({ ok: false, code: "invoice_unavailable", error: "开票服务暂不可用，请查询原申请状态。" }, 503);
   });
 
@@ -133,16 +148,36 @@ export function createInvoiceRoutes(options: InvoiceRouteOptions) {
     const subscriptionRequired = !permanentInvoiceAccess && (options.provider?.kind === "fa-piao" || profile?.provider === "fa-piao");
     const subscription = subscriptionRequired ? options.database.read(sql => readInvoiceSubscription(sql, access.epayMerchantId, (options.clock ?? Date.now)())) : null;
     const hasAccess = canWrite && providerConfigured && (!subscriptionRequired || subscription?.active === true);
-    const current = await service.sellerReadiness(profile, hasAccess);
-    const taxLogin = canConfigure ? options.provider?.taxLogin?.state(access) : undefined;
+    const current = profile?.provider === "fa-piao" && !hasAccess
+      ? { profile, reason: subscriptionRequired && !subscription?.active ? "invoice_subscription_required" : null }
+      : await service.sellerReadiness(profile, hasAccess);
+    let taxLogin: ReturnType<NonNullable<InvoiceProvider["taxLogin"]>["state"]> | undefined;
+    let taxLoginStateAvailable: boolean | undefined;
+    if (canConfigure && hasAccess && options.provider?.taxLogin) {
+      try {
+        taxLogin = options.provider.taxLogin.state(access);
+        taxLoginStateAvailable = true;
+      } catch (error) {
+        taxLoginStateAvailable = false;
+        logTaxLoginStateFailure(error);
+      }
+    }
     const canRequest = hasAccess && Boolean(current.profile?.enabled && current.profile.authorized);
     // A successful face scan explains a pending status, but never grants invoice access.
     const resolved = canRequest || current.reason === "fapiao_sms_required";
-    const faceVerifiedAt = canConfigure && hasAccess && profile?.enabled
-      ? options.provider?.taxLogin?.pendingFace(access, resolved) : undefined;
+    let faceVerifiedAt: number | undefined;
+    if (canConfigure && hasAccess && profile?.enabled && options.provider?.taxLogin) {
+      try {
+        faceVerifiedAt = options.provider.taxLogin.pendingFace(access, resolved);
+      } catch (error) {
+        taxLoginStateAvailable = false;
+        logTaxLoginStateFailure(error);
+      }
+    }
     const faceRecheckMs = faceVerifiedAt ? Math.max(0, faceVerifiedAt + STATUS_REUSE_MS - clock()) : undefined;
     return context.json({ ok: true, data: { merchantId: access.merchantId, enabled: canWrite, providerConfigured,
       ...(taxLogin ? { taxLogin } : {}),
+        ...(taxLoginStateAvailable === undefined ? {} : { taxLoginStateAvailable }),
       providerKind: invoiceProviderView(options.provider?.kind, access.role), profile: invoiceProfileView(current.profile, access.role),
       authorizationIssue: invoiceErrorCode(current.reason, access.role),
       platformFeesConfigured: Boolean(options.provider?.platformFees),

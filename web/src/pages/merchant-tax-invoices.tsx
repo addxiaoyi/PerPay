@@ -23,6 +23,7 @@ type InvoiceProfile = {
   authorized: boolean; authorizationCheckedAt: number; version: number;
 };
 export type TaxInvoiceSession = {
+  taxLoginStateAvailable?: boolean;
   platformFeesConfigured?: boolean;
   providerKind?: InvoiceProviderKind;
   authorizationIssue?: string | null;
@@ -228,6 +229,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
     (loginRequiresFace || session.authorizationIssue === "fapiao_face_required"
       || session.taxLogin?.pauseReason === "face" || !!faceAuth);
   return <div className="space-y-4 rounded-lg border p-5">
+    {role === "admin" && session.taxLoginStateAvailable === false && <p role="alert" className="text-sm text-destructive">无法读取已保存的数电登录状态，系统已记录脱敏诊断信息。请刷新页面后重试，仍失败时联系平台管理员查看服务日志。</p>}
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
     {!session.enabled && role === "member" && <p role="status" className="text-sm">客户开票申请和资料维护由商户负责人操作。</p>}
     {!session.enabled && role !== "member" && <p role="status" className="text-sm">客户开票申请暂未开放。请先查看上方年服务状态和商户可用余额，平台开票服务就绪后再提交申请。</p>}
