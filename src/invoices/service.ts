@@ -30,7 +30,7 @@ export function createInvoiceService({ database, provider, clock = Date.now, can
 
   // Tax login can expire independently of the saved profile. A read must leave its configuration intact.
   async function sellerReadiness(profile: StoredInvoiceProfile | null, hasAccess: boolean) {
-    if (!hasAccess || !profile?.enabled || !profile.authorized || provider.kind !== "fa-piao") {
+    if (!hasAccess || !profile?.enabled || provider.kind !== "fa-piao") {
       return { profile, reason: null };
     }
     const unavailable = {
