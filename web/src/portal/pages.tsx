@@ -22,6 +22,13 @@ import { MerchantSummary } from "./overview";
 import { PortalRecordsPage } from "./records";
 import { portalParams, usePortal, type PortalOverview } from "./context";
 
+const GATEWAY_SOURCE = "epay";
+
+function adminRecordHref(path: string, merchantId: string, filters: Record<string, string>) {
+  const query = new URLSearchParams({ scope: "admin", merchantId, ...filters });
+  return `/${path}?${query}`;
+}
+
 export function PortalMerchantsPage() {
   const portal = usePortal(), params = portalParams(portal);
   const overview = useQuery({ queryKey: ["merchant-console", params.merchantId, "portal-merchants"], queryFn: ({ signal }) => merchantRequest<PortalOverview>("portal/overview", params, signal), retry: false });
@@ -38,7 +45,8 @@ export function PortalOperationPage({ section }: { section: string }) {
     {section === "invoices" && <>
       {admin && <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
         <h2 className="font-semibold">开票授权核验</h2>
-        <p className="mt-1 text-sm leading-6 text-muted-foreground">当前商户：{selected.name}。下方客户开票卡片提供“核验开票授权”入口，可查询平台状态并更新核验结果，不会提交发票或扣款。</p>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">当前商户：{selected.name}。核验只查询平台授权状态，不会提交发票或扣款。</p>
+        <Link className="mt-3 inline-flex min-h-9 items-center rounded-md border px-3 text-sm font-medium underline-offset-4 hover:bg-accent hover:underline" to="#invoice-authorization">定位授权核验入口 ↓</Link>
       </div>}
       <MerchantConsoleInvoices merchantId={merchantId} role={role} />
     </>}
@@ -88,17 +96,20 @@ export function PortalSystemPage() {
   const portal = usePortal(), params = portalParams(portal);
   const health = useQuery({ queryKey: ["merchant-console", params.merchantId, "portal-system"], queryFn: ({ signal }) => merchantRequest<Health>("portal/system", params, signal), retry: false, refetchInterval: 30000 });
   return <ConsoleQuery query={health}>{value => <div className="space-y-6">
-    <Card><CardHeader><CardTitle>运行状态</CardTitle></CardHeader><CardContent><dl className="grid gap-6 sm:grid-cols-2">
-      <Status label="历史数据同步" value={value.sourceSync.appliedAt === null ? "暂无同步记录" : `${value.sourceSync.ok ? "正常" : "待核对"}，最近同步 ${dateText(value.sourceSync.appliedAt)}`} />
+    <Card><CardHeader><CardTitle>运行状态</CardTitle></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">支付、回调、退款和结算检查按全平台统计，打开记录时会保留对应来源和待处理条件。</p><dl className="grid gap-6 sm:grid-cols-2">
+      <Status label="历史数据同步" value={value.sourceSync.appliedAt === null ? "暂无同步记录" : `${value.sourceSync.ok ? "正常" : "待核对"}，最近同步 ${dateText(value.sourceSync.appliedAt)}`} actions={[{ label: "查看网关订单", to: adminRecordHref("orders", portal.selected.merchantId, { source: "epay" }) }]} />
       <Status label="支付与账本核对" value={`已确认 ${value.payments.confirmed} 笔，${discrepancies(value.payments.inconsistent + value.payments.unconfirmedLedger + value.payments.unconfirmedCallbacks + value.payments.intentPaidWithoutConfirmation)}`} />
-      {value.callbacks && <Status label="商户回调" value={`已送达 ${value.callbacks.delivered}/${value.callbacks.total} 笔，失败 ${value.callbacks.failed} 笔，调度超期 ${value.callbacks.delayed} 笔，未送达超过 10 分钟 ${value.callbacks.awaitingMerchant} 笔`} />}
-      <Status label="退款" value={`共 ${value.refunds.refunds} 笔，待处理 ${value.refunds.pending} 笔，渠道结果未确认 ${value.refunds.uncertain} 笔，${discrepancies(value.refunds.inconsistent)}`} />
-      <Status label="结算" value={`共 ${value.settlements.settlements} 笔，待处理 ${value.settlements.pending} 笔，${discrepancies(value.settlements.inconsistent)}`} />
+      {value.callbacks && <Status label="商户回调" value={`已送达 ${value.callbacks.delivered}/${value.callbacks.total} 笔，失败 ${value.callbacks.failed} 笔，调度超期 ${value.callbacks.delayed} 笔，未送达超过 10 分钟 ${value.callbacks.awaitingMerchant} 笔`} actions={[
+        { label: "待处理通知", to: adminRecordHref("notifications", portal.selected.merchantId, { source: "native", callbackTask: "open" }) },
+        { label: "失败通知", to: adminRecordHref("notifications", portal.selected.merchantId, { source: "native", callbackTask: "failed_paid" }) },
+      ]} />}
+      <Status label="退款" value={`共 ${value.refunds.refunds} 笔，待处理 ${value.refunds.pending} 笔，渠道结果未确认 ${value.refunds.uncertain} 笔，${discrepancies(value.refunds.inconsistent)}`} actions={[{ label: "打开退款记录", to: adminRecordHref("refunds", portal.selected.merchantId, { source: "native" }) }]} />
+      <Status label="结算" value={`共 ${value.settlements.settlements} 笔，待处理 ${value.settlements.pending} 笔，${discrepancies(value.settlements.inconsistent)}`} actions={[{ label: "处理待提现", to: adminRecordHref("settlements", portal.selected.merchantId, { source: "native", workflowTask: "open" }) }]} />
       <Status label="渠道打款" value={`共 ${value.payouts.total} 笔，处理中 ${value.payouts.processing} 笔，超期 ${value.payouts.overdue} 笔，${discrepancies(value.payouts.inconsistent)}`} />
       <Status label="开票服务" value={value.invoiceEnabled ? "已开启" : "已关闭"} />
       <Status label="最近检查" value={dateText(value.observedAt)} />
     </dl></CardContent></Card>
-    {value.paymentRecovery && <Card><CardHeader><CardTitle>渠道查单</CardTitle></CardHeader><CardContent className="space-y-5"><dl className="grid gap-6 sm:grid-cols-2">
+    {value.paymentRecovery && <Card><CardHeader className="flex flex-wrap items-center justify-between gap-3"><CardTitle>渠道查单</CardTitle><Button variant="outline" render={<Link to={adminRecordHref("orders", portal.selected.merchantId, { source: GATEWAY_SOURCE })} />}>查看网关订单</Button></CardHeader><CardContent className="space-y-5"><dl className="grid gap-6 sm:grid-cols-2">
       <Status label="查单队列" value={`共 ${value.paymentRecovery.pending} 笔，超期 ${value.paymentRecovery.overdue} 笔，连续失败 ${value.paymentRecovery.stalled} 笔，数据异常 ${value.paymentRecovery.invalid} 笔`} />
       {value.paymentRecovery.notQueued !== undefined && <Status label="未进入渠道查单队列" value={`共 ${value.paymentRecovery.notQueued} 笔，满 24 小时 ${value.paymentRecovery.notQueuedOlder24h} 笔，满 7 天 ${value.paymentRecovery.notQueuedOlder7d} 笔`} />}
       {value.paymentRecovery.withoutObservation !== undefined && <>
@@ -116,13 +127,15 @@ export function PortalSystemPage() {
         ["overdue", "查单超期", value.paymentRecovery.overdue],
         ["stalled", "连续失败", value.paymentRecovery.stalled],
         ["invalid", "查单数据异常", value.paymentRecovery.invalid],
-      ].map(([queryClass, label, count]) => <Link key={queryClass} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm hover:bg-muted" to={'/orders?queryClass=' + queryClass}>
+      ].map(([queryClass, label, count]) => <Link key={queryClass} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm hover:bg-muted" to={adminRecordHref("orders", portal.selected.merchantId, { source: GATEWAY_SOURCE, queryClass: String(queryClass) })}>
         <span>查看{label}</span><span className="tabular-nums text-muted-foreground">{count}</span>
       </Link>)}
     </nav></CardContent></Card>}
     <Card><CardHeader><CardTitle>支付通道</CardTitle></CardHeader><CardContent><ul className="divide-y">{value.channels.map((channel, index) => <li className="flex justify-between gap-4 py-4" key={`${channel.provider}:${index}`}><span>{channel.provider === "ALIPAY" ? "支付宝" : channel.provider === "WECHAT" ? "微信支付" : "支付通道"} · {({ NATIVE: "扫码收款", WAP: "手机网页", PAGE: "网页支付", PC: "电脑网页", JSAPI: "公众号支付", PRECREATE: "扫码收款" })[channel.product.toUpperCase()] ?? "已保存配置"}</span><span className="text-sm text-muted-foreground">{channel.enabled ? "已启用" : "未启用"}</span></li>)}</ul></CardContent></Card>
   </div>}</ConsoleQuery>;
 }
-function Status({ label, value }: { label: string; value: string }) { return <div><dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-2 font-medium">{value}</dd></div>; }
+function Status({ label, value, actions = [] }: { label: string; value: string; actions?: Array<{ label: string; to: string }> }) {
+  return <div><dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-2 font-medium">{value}</dd>{actions.length > 0 && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{actions.map(action => <Link className="text-sm text-primary underline-offset-4 hover:underline" key={action.label} to={action.to}>{action.label} →</Link>)}</div>}</div>;
+}
 
 function discrepancies(count: number) { return count === 0 ? "无差异" : `${count} 项差异`; }

@@ -147,6 +147,9 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
       ? INVOICE_POLL_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
   });
+  useEffect(() => {
+    if (session.data && window.location.hash === "#invoice-authorization") requestAnimationFrame(() => document.getElementById("invoice-authorization")?.scrollIntoView());
+  }, [session.data]);
   return <section className="space-y-6">
     <div><h2 className="text-xl font-semibold">客户开票</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">以已审核的实际销方主体开票，金额以已确认收款的订单为准。</p></div>
     {session.data?.permanentInvoiceAccess && <p role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">此商户已永久开放客户开票，无需购买年度开票服务。</p>}
@@ -228,7 +231,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
   const canStartFaceAuth = role === "admin" && session.providerKind === "fa-piao" && session.providerConfigured && !session.canRequest && !session.taxLogin?.retryAfterMs &&
     (loginRequiresFace || session.authorizationIssue === "fapiao_face_required"
       || session.taxLogin?.pauseReason === "face" || !!faceAuth);
-  return <div className="space-y-4 rounded-lg border p-5">
+  return <div id="invoice-authorization" className="scroll-mt-16 space-y-4 rounded-lg border p-5">
     {role === "admin" && session.taxLoginStateAvailable === false && <p role="alert" className="text-sm text-destructive">无法读取已保存的数电登录状态，系统已记录脱敏诊断信息。请刷新页面后重试，仍失败时联系平台管理员查看服务日志。</p>}
     {!session.providerConfigured && <p role="status" className="text-sm">请联系平台管理员配置开票服务。</p>}
     {!session.enabled && role === "member" && <p role="status" className="text-sm">客户开票申请和资料维护由商户负责人操作。</p>}
