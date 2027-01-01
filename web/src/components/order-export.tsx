@@ -104,7 +104,7 @@ export function OrderExport({
         variant="outline"
         disabled={pending}
         onClick={() => void download()}
-      >
+       type="button">
         {pending ? (
           <Spinner data-icon="inline-start" />
         ) : (

@@ -66,9 +66,9 @@ export function MerchantTopups({ merchantId }: { merchantId: string }) {
     const command = pending ?? { requestId: crypto.randomUUID(), amount: rechargeAmount, channel: selected, ...(resume ? { resume } : {}) };
     setValidation(''); setPending(command); create.mutate(command);
   }
-  function refresh() { void session.refetch(); void records.refetch(); if (resume) void original.refetch(); }
-  return <section className="space-y-5">
-    <div><h2 className="text-xl font-semibold">商户余额充值</h2><p className="mt-2 text-sm text-muted-foreground">充值本金全额入账，可用于余额支付和年服务购买。冻结余额不能用于交易。</p></div>
+  async function refresh() { await Promise.all([session.refetch(), records.refetch(), ...(resume ? [original.refetch()] : [])]); }
+  return <section aria-labelledby="merchant-topup-title" className="space-y-5">
+    <div><h2 id="merchant-topup-title" className="text-xl font-semibold">商户余额充值</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">充值本金全额入账，可用于余额支付和年服务购买。冻结余额不能用于交易。</p></div>
     {invalidResume && <p role="alert">原订单链接不完整，请返回收银台重新进入。</p>}
     {resume && <ConsoleQuery query={original}>{checkout => <div className="space-y-3 rounded-lg border p-4">
       <h3 className="font-medium">充值后继续支付：{checkout.order.subject}</h3>
@@ -77,12 +77,12 @@ export function MerchantTopups({ merchantId }: { merchantId: string }) {
       <a className="inline-flex min-h-11 items-center font-medium underline" href={originalCheckout(merchantId, resume)}>返回原订单确认付款</a>
       <p className="text-xs text-muted-foreground">充值不会自动支付原订单。完成充值后仍需在收银台确认扣款。</p>
     </div>}</ConsoleQuery>}
-    <ConsoleQuery query={session}>{state => {
+    <ConsoleQuery query={session} label="充值账户">{state => {
       const selected = state.channels.includes(channel) ? channel : state.channels[0] ?? '';
-      return <form onSubmit={requestTopup} className="space-y-4 rounded-lg border p-5">
-        <p className="text-sm">可用余额 ¥ {centsText(state.balance.availableCents)} · 冻结余额 ¥ {centsText(state.balance.frozenCents)}</p>
+      return <form aria-busy={create.isPending} onSubmit={requestTopup} className="space-y-4 rounded-lg border p-5">
+        <h3 className="font-semibold">创建充值订单</h3><dl className="grid gap-3 rounded-md bg-muted/30 p-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">可用余额</dt><dd className="mt-1 font-semibold tabular-nums">¥ {centsText(state.balance.availableCents)}</dd></div><div><dt className="text-muted-foreground">冻结余额</dt><dd className="mt-1 font-semibold tabular-nums">¥ {centsText(state.balance.frozenCents)}</dd></div></dl>
         <fieldset disabled={create.isPending || Boolean(pending)} className="grid gap-4 sm:grid-cols-2">
-          <label className="space-y-1 text-sm">充值金额（元）<Input aria-label="充值金额（元）" value={rechargeAmount} onChange={event => setAmount(event.target.value)} inputMode="decimal" maxLength={16} required /></label>
+          <label className="space-y-1 text-sm">充值金额（元）<Input aria-label="充值金额（元）" type="text" autoComplete="off" value={rechargeAmount} aria-invalid={Boolean(validation)} onChange={event => { setAmount(event.target.value); setValidation(''); }} inputMode="decimal" maxLength={16} required /></label>
           <div className="space-y-1 text-sm"><label htmlFor="topup-channel">支付通道</label>
             <Select value={selected} onValueChange={value => { if (value) setChannel(value); }}>
               <SelectTrigger id="topup-channel" aria-label="充值支付通道"><SelectValue>{selected ? channelLabel(selected) : '暂无可用通道'}</SelectValue></SelectTrigger>
@@ -97,9 +97,9 @@ export function MerchantTopups({ merchantId }: { merchantId: string }) {
         {create.data && <div className="space-y-2"><p role="status" className="text-sm">充值订单已生成，金额 ¥ {centsText(create.data.order.amountCents)}。</p><a className="inline-flex min-h-11 items-center text-sm underline" href={create.data.checkoutUrl} target="_blank" rel="noopener noreferrer">前往支付通道完成充值</a></div>}
       </form>;
     }}</ConsoleQuery>
-    <div className="flex items-center justify-between"><h3 className="font-medium">最近充值</h3><Button className="min-h-11" variant="outline" onClick={refresh}>刷新到账状态</Button></div>
-    <ConsoleQuery query={records}>{history => <>
-      {!history.topups.length && <p className="text-sm text-muted-foreground">尚无充值记录。</p>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">最近充值</h3><Button className="min-h-11" type="button" variant="outline" disabled={session.isFetching || records.isFetching || original.isFetching} onClick={() => void refresh()}>{session.isFetching || records.isFetching || original.isFetching ? "正在刷新…" : "刷新充值状态"}</Button></div>
+    <ConsoleQuery query={records} label="充值记录">{history => <>
+      {!history.topups.length && <p className="rounded-md bg-muted/30 p-4 text-sm text-muted-foreground">尚无充值记录。创建并完成充值支付后，入账状态会显示在这里。</p>}
       <ul className="divide-y">{history.topups.map(row => {
         const href = sameOriginCheckout(row.checkoutUrl);
         return <li key={row.tradeNo} className="space-y-1 py-3 text-sm">

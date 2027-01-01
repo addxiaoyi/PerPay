@@ -401,7 +401,7 @@ function SiteEditor({
           <AlertTitle>业务网站配置已变更</AlertTitle>
           <AlertDescription>
             <p>你的修改已保留。读取最新配置将合并无冲突项，冲突需核对；不会自动保存或重试密钥操作。</p>
-            <Button variant="outline" disabled={busy} onClick={() => reload.mutate()}>
+            <Button type="button" aria-busy={reload.isPending} variant="outline" disabled={busy} onClick={() => reload.mutate()}>
               {reload.isPending ? "正在读取…" : "读取最新配置并核对"}
             </Button>
           </AlertDescription>
@@ -444,6 +444,7 @@ function SiteEditor({
         </Card>
       )}
       <form
+        aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
           if (busy || requiresReview || timeoutError) return;
@@ -551,7 +552,7 @@ function SiteEditor({
               </FieldGroup>
             </CardContent>
             <CardFooter>
-              <Button type="submit" disabled={busy || requiresReview || !!timeoutError}>
+              <Button type="submit" disabled={busy || requiresReview || !!timeoutError || !dirty}>
                 {save.isPending ? "正在保存…" : "保存业务网站"}
               </Button>
             </CardFooter>
@@ -565,13 +566,16 @@ function SiteEditor({
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
             <Button
+              type="button"
               variant="outline"
               disabled={busy}
+              aria-busy={action.isPending && action.variables === "view-api"}
               onClick={() => action.mutate("view-api")}
             >
-              查看 API 密钥
+              {action.isPending && action.variables === "view-api" ? "正在读取…" : "查看 API 密钥"}
             </Button>
             <Button
+              type="button"
               variant="outline"
               disabled={busy || requiresReview}
               onClick={() => setConfirmation("api")}
@@ -579,13 +583,16 @@ function SiteEditor({
               生成／轮换 API 密钥
             </Button>
             <Button
+              type="button"
               variant="outline"
               disabled={busy}
+              aria-busy={action.isPending && action.variables === "view-webhook"}
               onClick={() => action.mutate("view-webhook")}
             >
-              查看通知密钥
+              {action.isPending && action.variables === "view-webhook" ? "正在读取…" : "查看通知密钥"}
             </Button>
             <Button
+              type="button"
               variant="outline"
               disabled={busy || requiresReview}
               onClick={() => setConfirmation("webhook")}
@@ -602,6 +609,7 @@ function SiteEditor({
           </CardHeader>
           <CardContent>
             <Button
+              type="button"
               variant="destructive"
               disabled={busy || requiresReview}
               onClick={() => setConfirmation("delete")}
@@ -628,7 +636,7 @@ function SiteEditor({
             />
           </CardContent>
           <CardFooter>
-            <Button variant="outline" onClick={hideSecret}>
+            <Button type="button" variant="outline" onClick={hideSecret}>
               隐藏密钥
             </Button>
           </CardFooter>
@@ -664,6 +672,7 @@ function SiteEditor({
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction
+              aria-busy={busy}
               disabled={busy || requiresReview || (confirmation === "save" && !!timeoutError)}
               onClick={() => {
                 if (busy || requiresReview || (confirmation === "save" && timeoutError)) return;
@@ -673,7 +682,7 @@ function SiteEditor({
                 else if (selected) action.mutate(selected);
               }}
             >
-              确认
+              {busy ? "正在处理…" : "确认"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

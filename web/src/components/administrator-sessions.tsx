@@ -112,7 +112,7 @@ export function AdministratorSessions() {
           <CardDescription>查看并退出当前正在使用此账号的登录会话。</CardDescription>
           <CardAction className="administrator-sessions-actions flex items-center gap-1">
             <RefreshButton size="icon-sm" disabled={operation.isPending} busy={sessions.isFetching} onClick={() => { void sessions.refetch(); }} />
-            <Button variant="outline" size="sm" disabled={!hasOthers || operation.isPending} onClick={event => open({ kind: "others" }, event.currentTarget)}>
+            <Button variant="outline" size="sm" disabled={!hasOthers || operation.isPending} onClick={event => open({ kind: "others" }, event.currentTarget)} type="button">
               <LogOut data-icon="inline-start" />退出其他会话
             </Button>
             <DropdownMenu>
@@ -156,7 +156,7 @@ export function AdministratorSessions() {
                         <ItemActions className="administrator-session-action ml-auto">
                           <Button variant={row.is_current ? "outline" : "ghost"} size="sm" disabled={operation.isPending}
                             aria-label={row.is_current ? "退出登录" : `撤销 ${device.label} 会话`}
-                            onClick={event => open(row.is_current ? { kind: "logout" } : { kind: "single", session: row }, event.currentTarget)}>
+                            onClick={event => open(row.is_current ? { kind: "logout" } : { kind: "single", session: row }, event.currentTarget)} type="button">
                             {row.is_current ? "退出登录" : "撤销"}
                           </Button>
                         </ItemActions>

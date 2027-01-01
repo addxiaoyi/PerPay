@@ -77,7 +77,7 @@ function FeeReadiness({ merchantId, admin }: { merchantId: string; admin: boolea
   }, onSuccess: async () => { await client.invalidateQueries({ queryKey: ["merchant-console", merchantId, "fee-invoice-readiness"] }); } });
   function refreshReadiness() { void readiness.refetch(); }
   function checkProvider() { check.mutate(); }
-  return <div className="space-y-3 border-t pt-4">
+  return <div id="invoice-authorization" className="scroll-mt-6 space-y-3 border-t pt-4">
     <h4 className="font-medium">开票就绪检查</h4>
     <ConsoleQuery query={readiness}>{state => <div className="space-y-3 text-sm">
       <ul className="list-disc space-y-1 pl-5">
@@ -97,8 +97,8 @@ function FeeReadiness({ merchantId, admin }: { merchantId: string; admin: boolea
       {state.hasMore && <p className="text-xs text-muted-foreground">此预览展示最近记录；后台队列仍会继续检查其余符合条件的支付。</p>}
       {state.preview.length > 0 && <ul aria-label="待处理服务费预览" className="divide-y">{state.preview.map(row => <li key={row.tradeNo} className="flex flex-wrap justify-between gap-2 py-2"><span className="break-all">{row.tradeNo}</span><span>¥ {centsText(row.amountCents)}</span></li>)}</ul>}
     </div>}</ConsoleQuery>
-    <div className="flex flex-wrap gap-3"><Button className="min-h-11" variant="outline" onClick={refreshReadiness} disabled={readiness.isFetching}>刷新待处理费用</Button>
-      {admin && <Button className="min-h-11" variant="outline" onClick={checkProvider} disabled={check.isPending}>{check.isPending ? "正在检测授权…" : "检测开票平台授权"}</Button>}</div>
+    <div className="flex flex-wrap gap-3"><Button className="min-h-11" variant="outline" onClick={refreshReadiness} disabled={readiness.isFetching} type="button">刷新待处理费用</Button>
+      {admin && <Button className="min-h-11" variant="outline" onClick={checkProvider} disabled={check.isPending} type="button">{check.isPending ? "正在检测授权…" : "检测开票平台授权"}</Button>}</div>
     <p className="text-xs leading-5 text-muted-foreground">授权检测只读取平台状态，不会启用开票，也不会申请发票。</p>
     {check.isError && <p role="alert" className="text-sm text-destructive">{failure(check.error)}</p>}
   </div>;
@@ -160,7 +160,7 @@ function FeeFiles({ merchantId, invoice, enabled }: { merchantId: string; invoic
   } });
   function readInvoiceFile() { file.mutate(); }
   if (invoice.status !== "ISSUED" || !enabled) return null;
-  return <div className="space-y-2"><Button variant="outline" onClick={readInvoiceFile} disabled={file.isPending}>{file.isPending ? "正在获取发票…" : "获取服务费发票文件"}</Button>
+  return <div className="space-y-2"><Button variant="outline" onClick={readInvoiceFile} disabled={file.isPending} type="button">{file.isPending ? "正在获取发票…" : "获取服务费发票文件"}</Button>
     {file.data && <a href={file.data} className="ml-3 underline" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">下载服务费发票</a>}
     {file.isError && <p role="alert" className="text-sm text-destructive">{failure(file.error)}</p>}</div>;
 }

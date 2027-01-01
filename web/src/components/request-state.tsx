@@ -15,11 +15,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 export function ErrorNotice({
   error,
   retry,
+  retryPending = false,
   showDiagnostics = true,
   retainedData = false,
 }: {
   error: unknown;
   retry?: (() => void) | undefined;
+  retryPending?: boolean;
   showDiagnostics?: boolean;
   retainedData?: boolean;
 }) {
@@ -53,8 +55,8 @@ export function ErrorNotice({
           </>
         )}
         {retry && (
-          <Button variant="outline" size="sm" onClick={retry}>
-            重试
+          <Button type="button" variant="outline" size="sm" disabled={retryPending} aria-busy={retryPending} onClick={retry}>
+            {retryPending ? "正在重试…" : "重试"}
           </Button>
         )}
       </AlertDescription>
@@ -96,6 +98,7 @@ export function QueryView<T>({
     return (
       <ErrorNotice
         error={query.error}
+        retryPending={query.isFetching}
         retry={() => {
           void query.refetch();
         }}
@@ -105,6 +108,7 @@ export function QueryView<T>({
     <>
       {query.isPaused ? <ReadPausedNotice retainedData /> : <ErrorNotice
         error={query.error}
+        retryPending={query.isFetching}
         retainedData
         retry={() => {
           void query.refetch();

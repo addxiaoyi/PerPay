@@ -91,7 +91,7 @@ export function AlipayAccountList({
 }) {
   const accounts = useQuery(alipayAccountsQuery);
   const createLink = onSelect ? (
-    <Button onClick={() => onSelect("new")}>
+    <Button onClick={() => onSelect("new")} type="button">
       <Plus data-icon="inline-start" />
       添加支付宝账号
     </Button>
@@ -136,7 +136,7 @@ export function AlipayAccountList({
                         variant="link"
                         className="h-auto justify-start p-0"
                         onClick={() => onSelect(account.id)}
-                      >
+                       type="button">
                         {account.name}
                       </Button>
                     ) : (
@@ -176,7 +176,7 @@ export function AlipayAccountList({
                       variant="outline"
                       size="sm"
                       onClick={() => onSelect(account.id)}
-                    >
+                     type="button">
                       配置
                     </Button>
                   ) : (
@@ -463,7 +463,7 @@ export function AlipayAccountEditor({
           {saved?.name ?? "添加支付宝账号"}
         </h2>
         {onBack ? (
-          <Button variant="ghost" onClick={onBack}>
+          <Button variant="ghost" onClick={onBack} type="button">
             返回账号列表
           </Button>
         ) : (
@@ -520,6 +520,7 @@ export function AlipayAccountEditor({
         </Alert>
       )}
       <form
+        aria-busy={busy || decoding}
         ref={form}
         onSubmit={(event) => {
           event.preventDefault();
@@ -671,7 +672,7 @@ export function AlipayAccountEditor({
               </FieldGroup>
             </CardContent>
             <CardFooter className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={busy || decoding || historical}>
+              <Button type="submit" disabled={busy || decoding || historical || (!!saved && !dirty)}>
                 {save.isPending && <Spinner data-icon="inline-start" />}
                 {save.isPending ? "正在保存…" : "保存并检查"}
               </Button>
@@ -749,12 +750,15 @@ export function AlipayAccountEditor({
               </Field>
               <div className="flex flex-wrap gap-2">
                 <Button
+                  type="button"
+                  aria-busy={key.isPending && key.variables === "activate"}
                   disabled={busy || dirty || !activationKey.trim()}
                   onClick={() => key.mutate("activate")}
                 >
-                  验证并启用
+                  {key.isPending && key.variables === "activate" ? "正在验证…" : "验证并启用"}
                 </Button>
                 <Button
+                  type="button"
                   variant="outline"
                   disabled={busy || dirty}
                   onClick={() => setConfirmation("discard")}
@@ -770,23 +774,27 @@ export function AlipayAccountEditor({
                 label="复制应用公钥"
               />
               <Button
+                type="button"
+                aria-busy={key.isPending}
                 className="self-start"
                 variant="outline"
                 disabled={busy || dirty}
                 onClick={() => setConfirmation("regenerate")}
               >
                 <KeyRound data-icon="inline-start" />
-                更换应用密钥
+                {key.isPending ? "正在生成…" : "更换应用密钥"}
               </Button>
             </>
           ) : (
             <Button
+              type="button"
+              aria-busy={key.isPending}
               className="self-start"
               disabled={busy || dirty}
               onClick={() => key.mutate("generate")}
             >
               <KeyRound data-icon="inline-start" />
-              生成应用密钥
+              {key.isPending ? "正在生成…" : "生成应用密钥"}
             </Button>
           )}
           {saved && !historical && (
@@ -841,6 +849,7 @@ export function AlipayAccountEditor({
           </CardContent>
           <CardFooter>
             <Button
+              type="button"
               variant="destructive"
               disabled={busy || dirty || !saved.deletable}
               onClick={() => setConfirmation("delete")}

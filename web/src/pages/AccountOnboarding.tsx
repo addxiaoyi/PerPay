@@ -187,7 +187,7 @@ export function AccountOnboarding({
                           variant="outline"
                           className="self-start"
                           onClick={() => setCreateSite(true)}
-                        >
+                         type="button">
                           再添加一个网站
                         </Button>
                       </>
@@ -246,7 +246,7 @@ export function AccountOnboarding({
                           "/settings/onboarding/" + steps[index + 1]!.id,
                         );
                       }}
-                    >
+                     type="button">
                       下一步：{steps[index + 1]!.title}
                     </Button>
                   ) : (

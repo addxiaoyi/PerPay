@@ -104,7 +104,7 @@ export default function Notifications() {
               </SelectContent>
             </Select>
             {status && (
-              <Button variant="ghost" onClick={() => changeStatus(null)}>
+              <Button variant="ghost" onClick={() => changeStatus(null)} type="button">
                 清除筛选
               </Button>
             )}
@@ -348,7 +348,7 @@ function DeliveryPage({
                 <Empty kind="filtered">
                   <EmptyHeader>
                     <EmptyTitle role="heading" aria-level={2}>
-                      暂无符合条件的通知
+                      {status ? "当前状态下暂无通知" : listQuery.query.q || listQuery.query.createdFrom || listQuery.query.createdTo ? "暂无符合筛选条件的通知" : "暂无通知记录"}
                     </EmptyTitle>
                   </EmptyHeader>
                 </Empty>

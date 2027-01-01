@@ -95,7 +95,7 @@ export function ContentWidthControl() {
           aria-pressed={mode === "full"}
           onClick={toggle}
           data-content-width-toggle
-        />
+         type="button"/>
       }>
         <Icon />
       </TooltipTrigger>

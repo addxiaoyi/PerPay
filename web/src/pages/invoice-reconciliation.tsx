@@ -60,7 +60,7 @@ export function InvoiceReconciliation({ merchantId, invoiceId, applicationNo }: 
       <p className="break-all">项目：{review.itemName}；税收编码：{review.taxCode}；税率：{review.taxRateBps / 100}%</p>
       <p className="break-all">核对凭据：{review.evidenceRef}；预览有效至 {dateText(review.expiresAt)}</p>
       <label className="flex items-start gap-2"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={confirm.isPending} />我已在开票平台确认该发票属于上述原申请，且为有效未红冲蓝字发票。</label>
-      <div className="flex flex-wrap gap-3"><Button onClick={confirmInvoice} disabled={!confirmed || confirm.isPending}>{confirm.isPending ? "正在确认回填…" : "确认关联原发票"}</Button><Button variant="outline" onClick={reviseReview} disabled={confirm.isPending}>重新预览</Button></div>
+      <div className="flex flex-wrap gap-3"><Button onClick={confirmInvoice} disabled={!confirmed || confirm.isPending} type="button">{confirm.isPending ? "正在确认回填…" : "确认关联原发票"}</Button><Button variant="outline" onClick={reviseReview} disabled={confirm.isPending} type="button">重新预览</Button></div>
     </div>}
     {(preview.isError || confirm.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{failure(confirm.error ?? preview.error!)}</p>}
     {confirm.isSuccess && <p role="status" className="mt-3 text-sm">原发票号已关联，核对操作已记入审计记录。</p>}

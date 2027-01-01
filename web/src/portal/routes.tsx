@@ -1,5 +1,4 @@
 import { createRoutesFromElements, Navigate, Route, useSearchParams } from "react-router";
-import { portalMode } from "./mode";
 
 function LegacyWorkspace() {
   const [query] = useSearchParams();
@@ -7,7 +6,8 @@ function LegacyWorkspace() {
   return <Navigate replace to={id ? `/merchants/${encodeURIComponent(id)}/overview` : "/"} />;
 }
 export function portalRoutes() {
-  const admin = portalMode() === "admin";
+  const portal = document.querySelector<HTMLMetaElement>('meta[name="perpay-portal"]');
+  const admin = portal?.content !== "merchant";
   return createRoutesFromElements(<Route lazy={async () => ({ Component: (await import("./shell")).PortalShell })} hydrateFallbackElement={<main className="mx-auto flex min-h-svh max-w-md items-center justify-center p-6" role="status">正在加载商户工作台…</main>} errorElement={<PortalFailure />}>
     <Route index lazy={async () => ({ Component: (await import("./overview")).PortalOverviewPage })} />
     <Route path="orders" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="orders" /> }; }} />

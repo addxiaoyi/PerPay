@@ -479,7 +479,7 @@ function WorkItemPage({
                 variant="outline"
                 disabled={cannotIgnore}
                 onClick={(event) => onIgnore(event.currentTarget)}
-              >
+               type="button">
                 忽略全部筛选结果（跨页）
               </Button>
             )}
@@ -604,7 +604,7 @@ function RestoreReminder({
         variant="outline"
         disabled={item.ended || pending}
         onClick={(event) => onRestore(event.currentTarget)}
-      >
+       type="button">
         {pending && <Spinner aria-hidden="true" data-icon="inline-start" />}
         {item.ended
           ? "已结束"

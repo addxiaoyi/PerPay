@@ -57,7 +57,7 @@ export function payoutRow(sql: DatabaseSync, id: string): PayoutRow {
 
 export function publicPayout(row: PayoutRow) {
   return { id: row.settlement_id, accountId: row.account_id, channel: row.channel, outNo: row.out_no, amountCents: Number(row.amount_cents),
-    status: row.status, providerId: row.provider_id, attempts: Number(row.attempts), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+    status: row.status, canReject: row.status === "PENDING" || (row.status === "READY" && row.submitted_at === null), providerId: row.provider_id, attempts: Number(row.attempts), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
     approvedBy: row.approved_by, approvalReference: row.approval_reference, lastError: row.last_error };
 }
 

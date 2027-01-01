@@ -252,7 +252,7 @@ function TestPaymentForm({ dialog }: { dialog?: TestPaymentDialogProps }) {
                   onClick={() => {
                     if (!request.isSubmitting()) dialog.onOpenChange(false);
                   }}
-                >
+                 type="button">
                   {recovery ? "暂时关闭" : "取消"}
                 </Button>
                 {primaryAction}

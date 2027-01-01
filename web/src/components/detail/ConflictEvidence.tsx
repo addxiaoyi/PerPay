@@ -147,7 +147,7 @@ export function ConflictCard({ detail }: { detail: LedgerConflictDetail }) {
                 finalFocus.current = event.currentTarget;
                 setConfirm(true);
               }}
-            >
+             type="button">
               {label(action)}
             </Button>
           </CardFooter>

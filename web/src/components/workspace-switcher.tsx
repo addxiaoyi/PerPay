@@ -225,7 +225,7 @@ export function WorkspaceSwitcher({
                 className="w-full justify-start"
                 disabled={sites.isFetching}
                 onClick={() => void sites.fetchNextPage({ cancelRefetch: false })}
-              >
+               type="button">
                 {sites.isFetchingNextPage ? "正在加载更多…" : sites.isFetching ? "正在刷新网站…" : "加载更多网站"}
               </Button>
             </SidebarMenuSubItem>

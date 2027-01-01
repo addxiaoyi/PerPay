@@ -156,7 +156,7 @@ export function SiteOverviewList({ range }: { range: 7 | 30 | 90 }) {
           {query.isFetchNextPageError ? (
             <ErrorNotice error={query.error} retry={loadMore} />
           ) : query.hasNextPage && (
-            <Button className="self-start" variant="outline" disabled={query.isFetching} onClick={loadMore}>
+            <Button className="self-start" variant="outline" disabled={query.isFetching} onClick={loadMore} type="button">
               {query.isFetchingNextPage && <Spinner data-icon="inline-start" aria-hidden="true" />}
               {query.isFetchingNextPage ? "正在加载更多网站…" : "加载更多网站汇总"}
             </Button>

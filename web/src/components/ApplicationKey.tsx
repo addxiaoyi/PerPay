@@ -196,7 +196,7 @@ export function ApplicationKey({
                 <Button
                   data-application-key-action
                   onClick={(event) => open("activate", event.currentTarget)}
-                >
+                 type="button">
                   验证并启用
                 </Button>
               )}
@@ -213,7 +213,7 @@ export function ApplicationKey({
               <Button
                 variant="ghost"
                 onClick={(event) => open("discard", event.currentTarget)}
-              >
+               type="button">
                 放弃新公钥
               </Button>
             </div>
@@ -270,7 +270,7 @@ export function ApplicationKey({
                       onClick={(event) =>
                         open("regenerate", event.currentTarget)
                       }
-                    >
+                     type="button">
                       <RefreshCw data-icon="inline-start" />
                       更换应用密钥对
                     </Button>
@@ -289,7 +289,7 @@ export function ApplicationKey({
               className="w-fit"
               disabled={generate.isPending}
               onClick={() => requestDiscard(() => generate.mutate())}
-            >
+             type="button">
               {generate.isPending ? (
                 <Spinner aria-hidden="true" data-icon="inline-start" />
               ) : (

@@ -96,7 +96,7 @@ export function DeliveryCard({
         finalFocus.current = event.currentTarget;
         setSnapshot(detail);
       }}
-    >
+     type="button">
       重新发送
     </Button>
   );

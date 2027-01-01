@@ -21,7 +21,7 @@ const merchantLinks = [
 ] as const;
 const adminLinks = [
   ["/docs", "功能文档", BookOpen],
-  ["/", "总览", LayoutDashboard], ["/merchants", "商户管理", Store], ["/invoices", "开票核验", FileCheck2], ["/orders", "全部订单", ClipboardList], ["/tasks", "全局待处理", ListChecks],
+  ["/", "总览", LayoutDashboard], ["/invoices", "开票核验", FileCheck2], ["/merchants", "商户管理", Store], ["/orders", "全部订单", ClipboardList], ["/tasks", "全局待处理", ListChecks],
   ["/ledger", "余额账本", WalletCards], ["/notifications", "全部通知", Bell], ["/refunds", "退款审批", ArrowLeftRight], ["/settlements", "提现审批", CreditCard],
 ] as const;
 
@@ -35,7 +35,7 @@ export function PortalShell() {
       const isAdmin = directoryValue.merchants.some(merchant => merchant.role === "admin");
       if (mode === "admin" && !isAdmin) return <PortalMessage title="无管理员权限"><p>此页面仅供平台管理员使用。</p><a href={`${adminMountPath()}/merchant/`} className="underline">进入商户端</a></PortalMessage>;
       const selected = directoryValue.merchants.find(merchant => merchant.merchantId === requested) ?? (!requested ? directoryValue.merchants[0] : undefined);
-      if (!selected) return <PortalMessage title="请选择可访问的商户"><p>当前商户不存在、已停用或尚未获得授权。</p><Button variant="outline" onClick={() => void navigate("/")}>返回可用商户</Button><a href="/profile" className="underline">个人中心</a></PortalMessage>;
+      if (!selected) return <PortalMessage title="请选择可访问的商户"><p>当前商户不存在、已停用或尚未获得授权。</p><Button variant="outline" onClick={() => void navigate("/")} type="button">返回可用商户</Button><a href="/profile" className="underline">个人中心</a></PortalMessage>;
       const context: PortalContextValue = { mode, merchants: directoryValue.merchants, selected, isAdmin, enabled: directoryValue.administrationEnabled, ...(directoryValue.collectionChannels ? { collectionChannels: directoryValue.collectionChannels } : {}) };
       return <PortalContext value={context}><PortalLayout context={context} route={location.pathname} refresh={refresh} /></PortalContext>;
     }}</ConsoleQuery>}
@@ -65,8 +65,8 @@ function PortalLayout({ context, route, refresh }: { context: PortalContextValue
     <SidebarInset className="min-w-0"><header className="flex min-h-14 flex-wrap items-center gap-2 border-b px-4 md:px-6"><SidebarTrigger /><span className="mx-2 h-4 border-l" /><Globe className="size-4 shrink-0" />
       {(mode === "merchant" || mode === "admin" && ["/", "/invoices", "/system"].includes(route)) && merchants.length > 1 ? <Select value={selected.merchantId} onValueChange={selectMerchant}><SelectTrigger aria-label="当前商户" className="max-w-48 border-0 shadow-none"><SelectValue>{selected.name}</SelectValue></SelectTrigger><SelectContent>{merchants.map(merchant => <SelectItem key={merchant.merchantId} value={merchant.merchantId}>{merchant.name}</SelectItem>)}</SelectContent></Select> : <span className="max-w-40 truncate text-sm">{mode === "admin" ? "全部商户" : selected.name}</span>}
       <span className="text-muted-foreground">/</span><span className="min-w-0 truncate text-sm">{detail ? `${selected.name} · ${title}` : title}</span>
-      <div className="ml-auto flex items-center gap-1"><Button variant="ghost" size="icon" aria-label="刷新权限与记录" onClick={refresh}><RefreshCw className="size-4" /></Button><ThemeControl /></div></header>
-      <div id="portal-content" className="min-w-0 space-y-6 p-4 md:p-6"><h1 className="sr-only">{title}</h1>{!enabled && <p role="status" className="rounded-lg border p-4 text-sm">支付服务正在维护，仍可查看历史记录。</p>}
+      <div className="ml-auto flex items-center gap-1">{mode === "admin" && <Button size="sm" variant="outline" render={<Link to={`/invoices?merchantId=${encodeURIComponent(selected.merchantId)}`} />}><FileCheck2 aria-hidden className="size-4" /><span>开票核验</span></Button>}<Button variant="ghost" size="icon" aria-label="刷新权限与记录" title="重新核对账户权限并刷新当前商户数据" onClick={() => void refresh()} type="button"><RefreshCw className="size-4" /></Button><ThemeControl /></div></header>
+      <div id="portal-content" tabIndex={-1} className="min-w-0 space-y-6 p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring md:p-6"><h1 className="sr-only">{title}</h1>{!enabled && <p role="status" className="rounded-lg border p-4 text-sm">支付服务正在维护，仍可查看历史记录。</p>}
         {detail && <div className="space-y-4"><Link className="text-sm text-muted-foreground hover:text-foreground" to="/merchants">← 返回商户列表</Link><h2 className="text-xl font-semibold">{selected.name}</h2><nav aria-label="商户管理功能" className="flex flex-wrap gap-1 border-b pb-3">{["overview", "orders", "ledger", "adjustments", "fee", "refunds", "settlements", "payouts", "topups", "invoices", "notifications", "members", "profile", "keys"].map(item => <Button key={item} size="sm" variant={section === item ? "secondary" : "ghost"} render={<Link to={`/merchants/${encodeURIComponent(selected.merchantId)}/${item}`} />}>{portalLabels[item]}</Button>)}</nav></div>}
         <Outlet key={`${mode}:${selected.merchantId}`} />
       </div>

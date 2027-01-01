@@ -155,7 +155,7 @@ export function DeliveryAttempts({
                     aria-label="投递尝试上一页"
                     disabled={page <= 1}
                     onClick={() => setPage(page - 1)}
-                  >
+                   type="button">
                     <ChevronLeft />
                   </Button>
                 </PaginationItem>
@@ -166,7 +166,7 @@ export function DeliveryAttempts({
                     aria-label="投递尝试下一页"
                     disabled={page >= pages}
                     onClick={() => setPage(page + 1)}
-                  >
+                   type="button">
                     <ChevronRight />
                   </Button>
                 </PaginationItem>

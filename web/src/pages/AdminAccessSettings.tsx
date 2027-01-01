@@ -177,6 +177,7 @@ export function AdminAccessSettings({
       </CardContent>
       <CardFooter>
         <Button
+          type="button"
           disabled={!dirty || save.isPending}
           onClick={() => setConfirm(true)}
         >
@@ -201,13 +202,14 @@ export function AdminAccessSettings({
           </DialogBody>
           <DialogFooter>
             <Button
+              type="button"
               variant="outline"
               disabled={save.isPending}
               onClick={() => setConfirm(false)}
             >
               取消
             </Button>
-            <Button disabled={save.isPending} onClick={() => save.mutate()}>
+            <Button type="button" aria-busy={save.isPending} disabled={save.isPending} onClick={() => save.mutate()}>
               {save.isPending ? "保存中…" : "确认保存"}
             </Button>
           </DialogFooter>

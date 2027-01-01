@@ -101,7 +101,7 @@ function AccountScan({ account }: { account: AlipayAccount }) {
         disabled={scan.isPending || active || !account.manual_scan?.available}
         onClick={() => scan.mutate()}
         aria-label={"立即查账：" + account.name}
-      >
+       type="button">
         {scan.isPending ? "正在提交…" : active ? "查账处理中…" : "立即查账"}
       </Button>
       {request && !active && (

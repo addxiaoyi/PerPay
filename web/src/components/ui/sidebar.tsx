@@ -271,7 +271,7 @@ function SidebarTrigger({
         toggleSidebar()
       }}
       {...props}
-    >
+     type="button">
       <PanelLeftIcon />
       <span className="sr-only">切换导航</span>
     </Button>

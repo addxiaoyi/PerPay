@@ -41,10 +41,12 @@ export function CursorPagination({
       <PaginationContent className="min-w-0 max-w-full flex-wrap justify-end gap-2">
         <PaginationItem className="min-w-0 max-w-full">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             className="h-auto min-h-7 max-w-full whitespace-normal"
             aria-label={previousLabel}
+            aria-busy={pending}
             disabled={page <= 1 || pending}
             onClick={onPrevious}
           >
@@ -54,10 +56,12 @@ export function CursorPagination({
         </PaginationItem>
         <PaginationItem className="min-w-0 max-w-full">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             className="h-auto min-h-7 max-w-full whitespace-normal"
             aria-label="下一页"
+            aria-busy={pending}
             disabled={!hasNext || pending}
             onClick={onNext}
           >

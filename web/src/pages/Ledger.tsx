@@ -122,7 +122,7 @@ export function LedgerList({ onManual }: { onManual?: (trigger: HTMLButtonElemen
           <CreatedDateFilter control={associatedDates} label="关联日期" fields={LEDGER_ASSOCIATED_DATE_FIELDS} />
           <LedgerAmountFilter control={control} />
           {hasAmounts && <span className="text-xs text-muted-foreground">{ledgerAmountInput(search.get("min_amount_cents")) || "不限"} 至 {ledgerAmountInput(search.get("max_amount_cents")) || "不限"} 元</span>}
-          {activeFilters && <Button variant="ghost" size="sm" onClick={() => control.update(clearFilterValues)}>清除筛选</Button>}
+          {activeFilters && <Button variant="ghost" size="sm" onClick={() => control.update(clearFilterValues)} type="button">清除筛选</Button>}
         </>}
         lookup={{
           modes: [{ value: "ledger", label: "内部流水编号（StarPAY）", placeholder: "输入完整的 StarPAY 内部流水编号", pattern: resourceIdPattern.source }],

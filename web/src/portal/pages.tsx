@@ -1,28 +1,34 @@
+import { lazy, Suspense } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { merchantRequest, dateText } from "@/api/merchant-console";
 import { ConsoleQuery } from "@/components/merchant-console-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { MerchantConsoleCreateOrder } from "@/pages/merchant-console-create-order";
-import { MerchantConsoleInvoices } from "@/pages/merchant-console-records";
-import { MerchantConsoleRefunds } from "@/pages/merchant-console-refunds";
-import { MerchantConsoleSettlements } from "@/pages/merchant-console-settlements";
-import { MerchantConsoleFee } from "@/pages/merchant-console-fee";
-import { MerchantConsoleKeys } from "@/pages/merchant-console-keys";
-import { MerchantConsoleProfile } from "@/pages/merchant-console-profile";
-import { MerchantConsoleMembers } from "@/pages/merchant-console-members";
-import { MerchantConsoleEnrollment } from "@/pages/merchant-console-enrollment";
-import { MerchantConsoleManagement } from "@/pages/merchant-console-management";
-import { MerchantConsoleBalanceForm } from "@/pages/merchant-console-balance-form";
-import { MerchantConsoleAdjustments } from "@/pages/merchant-console-adjustments";
-import { MerchantTopups } from "@/pages/merchant-topups";
-import { MerchantPayouts } from "@/pages/merchant-payouts";
-import { MerchantSummary } from "./overview";
-import { PortalRecordsPage } from "./records";
 import { portalParams, usePortal, type PortalOverview } from "./context";
 
+const MerchantConsoleCreateOrder = lazy(() => import("@/pages/merchant-console-create-order").then(page => ({ default: page.MerchantConsoleCreateOrder })));
+const MerchantConsoleInvoices = lazy(() => import("@/pages/merchant-console-records").then(page => ({ default: page.MerchantConsoleInvoices })));
+const MerchantConsoleRefunds = lazy(() => import("@/pages/merchant-console-refunds").then(page => ({ default: page.MerchantConsoleRefunds })));
+const MerchantConsoleSettlements = lazy(() => import("@/pages/merchant-console-settlements").then(page => ({ default: page.MerchantConsoleSettlements })));
+const MerchantConsoleFee = lazy(() => import("@/pages/merchant-console-fee").then(page => ({ default: page.MerchantConsoleFee })));
+const MerchantConsoleKeys = lazy(() => import("@/pages/merchant-console-keys").then(page => ({ default: page.MerchantConsoleKeys })));
+const MerchantConsoleProfile = lazy(() => import("@/pages/merchant-console-profile").then(page => ({ default: page.MerchantConsoleProfile })));
+const MerchantConsoleMembers = lazy(() => import("@/pages/merchant-console-members").then(page => ({ default: page.MerchantConsoleMembers })));
+const MerchantConsoleEnrollment = lazy(() => import("@/pages/merchant-console-enrollment").then(page => ({ default: page.MerchantConsoleEnrollment })));
+const MerchantConsoleManagement = lazy(() => import("@/pages/merchant-console-management").then(page => ({ default: page.MerchantConsoleManagement })));
+const MerchantConsoleBalanceForm = lazy(() => import("@/pages/merchant-console-balance-form").then(page => ({ default: page.MerchantConsoleBalanceForm })));
+const MerchantConsoleAdjustments = lazy(() => import("@/pages/merchant-console-adjustments").then(page => ({ default: page.MerchantConsoleAdjustments })));
+const MerchantTopups = lazy(() => import("@/pages/merchant-topups").then(page => ({ default: page.MerchantTopups })));
+const MerchantPayouts = lazy(() => import("@/pages/merchant-payouts").then(page => ({ default: page.MerchantPayouts })));
+const MerchantSummary = lazy(() => import("./overview").then(page => ({ default: page.MerchantSummary })));
+const PortalRecordsPage = lazy(() => import("./records").then(page => ({ default: page.PortalRecordsPage })));
+
 const GATEWAY_SOURCE = "epay";
+
+function PortalPageLoading() {
+  return <p role="status" className="py-4 text-sm text-muted-foreground">正在加载当前功能…</p>;
+}
 
 function adminRecordHref(path: string, merchantId: string, filters: Record<string, string>) {
   const query = new URLSearchParams({ scope: "admin", merchantId, ...filters });
@@ -32,14 +38,14 @@ function adminRecordHref(path: string, merchantId: string, filters: Record<strin
 export function PortalMerchantsPage() {
   const portal = usePortal(), params = portalParams(portal);
   const overview = useQuery({ queryKey: ["merchant-console", params.merchantId, "portal-merchants"], queryFn: ({ signal }) => merchantRequest<PortalOverview>("portal/overview", params, signal), retry: false });
-  return <div className="space-y-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-xl font-semibold">商户管理</h2><p className="mt-1 text-sm text-muted-foreground">管理商户、余额、费率与账户权限。</p></div><div className="flex gap-2"><Button variant="outline" render={<Link to="/management" />}>启停管理</Button><Button render={<Link to="/enrollment" />}>新增商户</Button></div></div><ConsoleQuery query={overview}>{value => <MerchantSummary overview={value} />}</ConsoleQuery></div>;
+  return <div className="space-y-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-xl font-semibold">商户管理</h2><p className="mt-1 text-sm text-muted-foreground">管理商户、余额、费率与账户权限。</p></div><div className="flex gap-2"><Button variant="outline" render={<Link to="/management" />}>启停管理</Button><Button render={<Link to="/enrollment" />}>新增商户</Button></div></div><ConsoleQuery query={overview}>{value => <Suspense fallback={<PortalPageLoading />}><MerchantSummary overview={value} /></Suspense>}</ConsoleQuery></div>;
 }
 export function PortalOperationPage({ section }: { section: string }) {
   const { selected, mode, enabled, collectionChannels } = usePortal(), merchantId = selected.merchantId;
   const role = mode === "merchant" && selected.role === "admin" ? "owner" : selected.role;
   const admin = mode === "admin" && role === "admin";
   if (["members", "enrollment", "management", "adjustments"].includes(section) && !admin) return <p role="alert">此功能仅限平台管理员使用。</p>;
-  return <Card><CardContent className="space-y-6">
+  return <Card><CardContent className="space-y-6"><Suspense key={`${merchantId}:${section}`} fallback={<PortalPageLoading />}>
     {section === "topups" && <MerchantTopups merchantId={merchantId} />}
     {section === "collect" && <MerchantConsoleCreateOrder merchantId={merchantId} enabled={enabled} availableChannels={collectionChannels} />}
     {section === "invoices" && <>
@@ -60,7 +66,7 @@ export function PortalOperationPage({ section }: { section: string }) {
     {section === "enrollment" && <MerchantConsoleEnrollment merchantId={merchantId} role={role} />}
     {section === "management" && <MerchantConsoleManagement merchantId={merchantId} role={role} />}
     {section === "adjustments" && <><MerchantConsoleBalanceForm merchantId={merchantId} role={role} /><MerchantConsoleAdjustments merchantId={merchantId} role={role} /></>}
-  </CardContent></Card>;
+  </Suspense></CardContent></Card>;
 }
 
 type PaymentRecovery = {

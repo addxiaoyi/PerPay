@@ -312,7 +312,7 @@ function OnboardingFlow({
                   onClick={() => {
                     void navigate(onboardingPath("provider"));
                   }}
-                >
+                 type="button">
                   下一步
                 </Button>,
               )}
@@ -815,7 +815,7 @@ export function ReadinessCheck({
           <CircleAlert />
           <AlertTitle>配置已变化</AlertTitle>
           <AlertDescription>
-            <Button variant="outline" size="sm" onClick={onReload}>
+            <Button variant="outline" size="sm" onClick={onReload} type="button">
               刷新配置
             </Button>
           </AlertDescription>

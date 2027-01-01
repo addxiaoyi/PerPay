@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,11 +18,17 @@ export function CopyValue({
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const currentValue = useRef(value);
+  currentValue.current = value;
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
+  useEffect(() => {
+    setCopied(false);
+    setFailed(false);
+  }, [value]);
   const block = secret || /[\r\n]/.test(value);
   const copy = () => {
     setCopied(false);
@@ -31,13 +37,15 @@ export function CopyValue({
       setFailed(true);
       return;
     }
-    void navigator.clipboard
-      .writeText(value)
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(value))
       .then(() => {
+        if (currentValue.current !== value) return;
         setCopied(true);
         setFailed(false);
       })
       .catch(() => {
+        if (currentValue.current !== value) return;
         setCopied(false);
         setFailed(true);
       });

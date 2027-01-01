@@ -433,7 +433,7 @@ function BusinessTableView<T extends RowData>({
                         size="sm"
                         className="-mx-2"
                         onClick={header.column.getToggleSortingHandler()}
-                      >
+                       type="button">
                         {spec.label}
                         {sorted === "asc" ? (
                           <ArrowUp data-icon="inline-end" />

@@ -267,7 +267,7 @@ function ReconciliationPage() {
             </TabsList>
           </div>
           {!compact && (
-            <Button onClick={(event) => showOperation(event.currentTarget)}>
+            <Button onClick={(event) => showOperation(event.currentTarget)} type="button">
               人工关联收款
             </Button>
           )}
@@ -563,7 +563,7 @@ function ReconciliationList({
               onClick={() => {
                 void query.refetch();
               }}
-            >
+             type="button">
               {query.isFetching ? (
                 <Spinner aria-hidden="true" />
               ) : (

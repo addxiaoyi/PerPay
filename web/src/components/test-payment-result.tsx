@@ -202,7 +202,7 @@ export function TestPaymentResult({
           onClick={() => {
             void current.refetch();
           }}
-        >
+         type="button">
           {current.isFetching ? (
             <Spinner aria-hidden="true" data-icon="inline-start" />
           ) : (
@@ -218,7 +218,7 @@ export function TestPaymentResult({
             查看订单
           </Link>
         )}
-        <Button variant="ghost" size="sm" onClick={onNew}>
+        <Button variant="ghost" size="sm" onClick={onNew} type="button">
           再创建一笔
         </Button>
       </div>
@@ -252,7 +252,7 @@ export function TestPaymentResult({
     <>
       <div className="-mx-4 min-h-0 overflow-auto px-4 pb-1">{content}</div>
       <DialogFooter className="shrink-0 flex-row justify-end">
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="outline" onClick={onClose} type="button">
           关闭
         </Button>
         {action}

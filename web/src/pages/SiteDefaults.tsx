@@ -185,7 +185,7 @@ function DefaultsEditor({ initial }: { initial: DefaultsSnapshot }) {
           <AlertTitle>默认模板已变更</AlertTitle>
           <AlertDescription>
             <p>你的修改已保留。读取最新模板将合并无冲突项，冲突需核对；不会自动保存。</p>
-            <Button variant="outline" disabled={busy} onClick={() => reload.mutate()}>
+            <Button variant="outline" disabled={busy} onClick={() => reload.mutate()} type="button">
               {reload.isPending ? "正在读取…" : "读取最新模板并核对"}
             </Button>
           </AlertDescription>

@@ -28,7 +28,7 @@ export function BalanceIntegrationLab() {
     <h3 className="text-lg font-semibold">无资金自助联调</h3>
     <p className="text-sm leading-6 text-muted-foreground">使用公开测试密钥在当前浏览器生成模拟通知，不创建线上订单、不扣款、不发送回调。可修改金额或签名，检查是否能识别篡改。请勿粘贴真实密钥或业务报文。</p>
     <p className="break-all text-xs text-muted-foreground">测试密钥：{DEMO_KEY}</p>
-    <Button className="min-h-11" onClick={generate} disabled={busy}>{busy ? '正在处理…' : '生成模拟支付通知'}</Button>
+    <Button className="min-h-11" onClick={generate} disabled={busy} type="button">{busy ? '正在处理…' : '生成模拟支付通知'}</Button>
     {notice && <div className="space-y-4">
       <label className="block space-y-2 text-sm">原始 JSON 报文<Textarea aria-label="模拟通知原始 JSON" value={notice.rawBody} onChange={event => change('rawBody', event.target.value)} maxLength={8192} rows={6} spellCheck={false} disabled={busy}/></label>
       <CopyValue value={notice.rawBody} label="复制模拟通知报文" buttonOnly/>
@@ -37,7 +37,7 @@ export function BalanceIntegrationLab() {
         <label className="space-y-2 text-sm">x-idempotency-key<Input aria-label="模拟通知 ID" value={notice.callbackId} onChange={event => change('callbackId', event.target.value)} maxLength={80} disabled={busy}/></label>
       </div>
       <label className="block space-y-2 text-sm">x-lightpay-signature<Textarea aria-label="模拟签名" value={notice.signature} onChange={event => change('signature', event.target.value)} maxLength={71} rows={2} spellCheck={false} disabled={busy}/></label>
-      <Button className="min-h-11" variant="outline" onClick={verify} disabled={busy}>验证模拟签名和订单</Button>
+      <Button className="min-h-11" variant="outline" onClick={verify} disabled={busy} type="button">验证模拟签名和订单</Button>
     </div>}
     {message && <p role="status" className="text-sm leading-6">{message}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

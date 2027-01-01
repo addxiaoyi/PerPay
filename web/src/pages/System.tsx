@@ -135,6 +135,7 @@ function SystemSnapshot({
         </p>
         <div className="runtime-toolbar-actions">
           <Button
+            type="button"
             ref={diagnosticTrigger}
             variant="ghost"
             size="sm"
@@ -218,7 +219,7 @@ function SystemSnapshot({
             </>}
             action={
               <>
-                <Button variant="outline" size="sm" disabled={manualScan.disabled}
+                <Button type="button" variant="outline" size="sm" disabled={manualScan.disabled}
                   aria-describedby={manualScan.unavailableReason ? manualScanFeedbackId : undefined}
                   aria-busy={manualScan.pending || undefined} onClick={manualScan.submit}>
                   {manualScan.pending && <Spinner aria-hidden="true" data-icon="inline-start" />}
@@ -494,7 +495,7 @@ function RuntimeService({
         >
           {hasActions && (
             <div className="runtime-row-actions">
-              {attention && <Button variant="ghost" size="sm" aria-label={title + "运行诊断"} onClick={event => onDiagnose(event.currentTarget)}>
+              {attention && <Button variant="ghost" size="sm" aria-label={title + "运行诊断"} onClick={event => onDiagnose(event.currentTarget)} type="button">
                 <Code2 data-icon="inline-start" />诊断
               </Button>}
               {action}
@@ -505,7 +506,7 @@ function RuntimeService({
                   aria-expanded={expanded}
                   aria-controls={detailsId}
                   onClick={() => setExpanded((value) => !value)}
-                >
+                 type="button">
                   备份详情
                   <ChevronDown data-icon="inline-end" />
                 </Button>

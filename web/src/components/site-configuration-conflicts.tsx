@@ -47,7 +47,7 @@ export function SiteConfigurationConflicts({ conflicts, choices, onChoose, onApp
         </FieldGroup>
       </CardContent>
       <CardFooter>
-        <Button disabled={disabled || conflicts.some(conflict => !choices[conflict.path])} onClick={onApply}>应用核对结果</Button>
+        <Button disabled={disabled || conflicts.some(conflict => !choices[conflict.path])} onClick={onApply} type="button">应用核对结果</Button>
       </CardFooter>
     </Card>
   );

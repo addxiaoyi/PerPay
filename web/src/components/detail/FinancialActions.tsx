@@ -35,7 +35,7 @@ export function AssociateIncomeAction({
           finalFocus.current = event.currentTarget;
           setOpen(true);
         }}
-      >
+       type="button">
         人工关联收款
       </Button>
       {open && (

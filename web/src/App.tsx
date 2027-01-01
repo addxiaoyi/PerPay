@@ -9,9 +9,8 @@ import { PageHeading, PageHeadingProvider, PageHeadingSlot } from "@/components/
 import { useSystemName } from "@/branding";
 import { SystemStatusBoundary } from "@/features/system-status";
 import {
-  Component,
   useEffect,
-  type ReactNode,
+  Suspense,
   type CSSProperties,
 } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -198,6 +197,7 @@ export const appRoutes = createRoutesFromElements(
   <Route path="merchant-workspace" errorElement={<AppFailure />} lazy={async () => ({ Component: (await import("./pages/MerchantConsole")).default })} />
   <Route
     errorElement={<AppFailure />}
+    hydrateFallbackElement={<main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6" role="status"><PageHeading title="正在打开页面" /><Loading label="正在加载当前页面…" /></main>}
     loader={({ request }) => {
       const pathname = adminRoutePathname(new URL(request.url).pathname);
       const scope = workspaceScope(pathname);
@@ -205,7 +205,6 @@ export const appRoutes = createRoutesFromElements(
       return prepareWorkspaceNavigation(request, scope.clientId, localPath);
     }}
     shouldRevalidate={({ currentParams, nextParams }) => currentParams.clientId !== nextParams.clientId}
-    hydrateFallbackElement={<main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6"><PageHeading title="正在打开页面" /><Loading label="正在打开页面…" /></main>}
     element={
       <AuthBoundary>
         <OfficialUpdateProvider>
@@ -214,7 +213,9 @@ export const appRoutes = createRoutesFromElements(
             <WorkspaceNavigationProvider>
             <TestPaymentProvider>
               <SystemStatusBoundary>
-                <AppShell />
+                <Suspense fallback={<main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6"><PageHeading title="正在打开页面" /><Loading label="正在加载当前页面…" /></main>}>
+                  <AppShell />
+                </Suspense>
               </SystemStatusBoundary>
             </TestPaymentProvider>
             </WorkspaceNavigationProvider>
@@ -421,21 +422,9 @@ function AppFailure() {
           <EmptyDescription>重新加载会丢失未保存内容。</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button onClick={() => window.location.reload()}>重新加载</Button>
+          <Button type="button" onClick={() => window.location.reload()}>重新加载</Button>
         </EmptyContent>
       </Empty>
     </main>
   );
-}
-export class AppErrorBoundary extends Component<
-  { children: ReactNode },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? <AppFailure /> : this.props.children;
-  }
 }

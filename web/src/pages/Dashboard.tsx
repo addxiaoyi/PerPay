@@ -1,5 +1,5 @@
 import { LedgerFreshness } from "@/components/ledger-freshness";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { SiteOverviewList } from "@/components/site-overview-list";
 import { SystemStatusBoundary } from "@/features/system-status";
 import {
@@ -17,7 +17,7 @@ import {
 } from "@/lib/onboarding";
 import { OverviewWorkItems } from "@/components/overview-work-items";
 import { SectionCards } from "@/components/section-cards";
-import { ChartAreaInteractive } from "@/components/chart-area-interactive";
+const ChartAreaInteractive = lazy(() => import("@/components/chart-area-interactive").then(module => ({ default: module.ChartAreaInteractive })));
 import { RecentOrders } from "@/components/recent-orders";
 import { ErrorNotice, QueryView, ReadPausedNotice } from "@/components/request-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -149,11 +149,13 @@ function DashboardContent() {
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={status.isFetching}
+                      aria-busy={status.isFetching}
                       onClick={() => {
                         void status.refetch();
                       }}
-                    >
-                      重试
+                     type="button">
+                       {status.isFetching ? "正在检查…" : "重试"}
                     </Button>
                   )}
                   <Link to="/system">
@@ -200,7 +202,7 @@ function DashboardContent() {
             void analytics.refetch();
           }}
         />}
-        <ChartAreaInteractive
+        <Suspense fallback={<Card className="trend-card min-w-0" aria-busy="true"><CardHeader><CardTitle>收款趋势</CardTitle></CardHeader><CardContent><div role="status" className="flex aspect-video items-center justify-center rounded-lg border bg-muted/30 text-sm text-muted-foreground">正在加载收款趋势…</div></CardContent></Card>}><ChartAreaInteractive
           scopeKey={clientId ?? "all"}
           analytics={data}
           chartType={
@@ -209,7 +211,7 @@ function DashboardContent() {
           range={range}
           onRangeChange={changeRange}
           pending={!analytics.isPaused && (analytics.isPending || analytics.isPlaceholderData)}
-        />
+        /></Suspense>
       </div>
       {!clientId && <SiteOverviewList range={range} />}
       <div className="overview-records">

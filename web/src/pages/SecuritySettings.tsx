@@ -169,7 +169,7 @@ export function SecuritySettings({
                                 setReveal(name);
                               }}
                               aria-label={"查看" + title}
-                            >
+                             type="button">
                               <Eye data-icon="inline-start" />
                               查看
                             </Button>
@@ -212,7 +212,7 @@ export function SecuritySettings({
                                   dialogOrigin.current = event.currentTarget;
                                   setRotate(true);
                                 }}
-                              >
+                               type="button">
                                 <KeyRound data-icon="inline-start" />
                                 生成
                               </Button>
@@ -362,7 +362,7 @@ export function SecretDialog({
           />
         </DialogBody>
         <DialogFooter className="shrink-0">
-          <Button onClick={onClose}>关闭</Button>
+          <Button onClick={onClose} type="button">关闭</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -532,7 +532,7 @@ export function RotateKeyDialog({
       <DialogContent finalFocus={finalFocus}>
         <DialogHeader><DialogTitle>{"新的" + label}</DialogTitle><DialogDescription>{SECRET_DISPLAY_NOTICE}</DialogDescription></DialogHeader>
         <DialogBody><CopyValue tooltip value={secret} label={"复制新的" + label} secret /></DialogBody>
-        <DialogFooter><Button onClick={() => { onClose(); onStored?.(); }}>完成</Button></DialogFooter>
+        <DialogFooter><Button onClick={() => { onClose(); onStored?.(); }} type="button">完成</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -150,19 +150,26 @@ export function MerchantTaxInvoices({ merchantId, role }: { merchantId: string; 
   useEffect(() => {
     if (session.data && window.location.hash === "#invoice-authorization") requestAnimationFrame(() => document.getElementById("invoice-authorization")?.scrollIntoView());
   }, [session.data]);
-  return <section className="space-y-6">
-    <div><h2 className="text-xl font-semibold">客户开票</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">以已审核的实际销方主体开票，金额以已确认收款的订单为准。</p></div>
+  return <section aria-labelledby="customer-invoice-title" className="space-y-6">
+    <div><h2 id="customer-invoice-title" className="text-xl font-semibold">客户开票</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">以已审核的实际销方主体开票，金额以已确认收款的订单为准。</p></div>
+    <nav aria-label="开票页面导航" className="sticky top-0 z-10 -mx-1 flex flex-wrap gap-2 border-y bg-background/95 px-1 py-2 backdrop-blur">
+      <a className="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted" href="#invoice-authorization">授权核验</a>
+      {role !== "member" && session.data?.platformFeesConfigured && !session.data?.permanentInvoiceAccess && <a className="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted" href="#invoice-subscription">年服务与余额</a>}
+      {role !== "member" && session.data?.canConfigure && <a className="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted" href="#invoice-profile">开票资料</a>}
+      {role !== "member" && session.data?.canRequest && <a className="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted" href="#invoice-request">申请开票</a>}
+      <a className="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted" href="#invoice-applications">申请记录</a>
+    </nav>
     {session.data?.permanentInvoiceAccess && <p role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">此商户已永久开放客户开票，无需购买年度开票服务。</p>}
     <ConsoleQuery query={session}>{access => <>
-      {role !== "member" && access.platformFeesConfigured && !access.permanentInvoiceAccess && <InvoiceSubscription merchantId={merchantId} />}
+      {role !== "member" && access.platformFeesConfigured && !access.permanentInvoiceAccess && <div id="invoice-subscription" className="scroll-mt-20"><InvoiceSubscription merchantId={merchantId} /></div>}
       <InvoiceReadiness key={merchantId} merchantId={merchantId} session={access} role={role} onBillingPeople={rememberBillingPeople} />
-      {role !== "member" && access.canConfigure && <InvoiceProfileForm key={merchantId + ":" + (access.profile?.version ?? 0)} merchantId={merchantId} profile={access.profile} providerKind={access.providerKind ?? "wechat"} allowEnable={access.enabled} billingPersonIds={billingPeople?.subMchId === access.profile?.subMchId ? billingPeople?.ids ?? [] : []} />}
-      {role !== "member" && access.canRequest && <InvoiceRequestForm merchantId={merchantId} />}
+      {role !== "member" && access.canConfigure && <div id="invoice-profile" className="scroll-mt-20"><InvoiceProfileForm key={merchantId + ":" + (access.profile?.version ?? 0)} merchantId={merchantId} profile={access.profile} providerKind={access.providerKind ?? "wechat"} allowEnable={access.enabled} billingPersonIds={billingPeople?.subMchId === access.profile?.subMchId ? billingPeople?.ids ?? [] : []} /></div>}
+      {role !== "member" && access.canRequest && <div id="invoice-request" className="scroll-mt-20"><InvoiceRequestForm merchantId={merchantId} /></div>}
     </>}</ConsoleQuery>
-    <div><h3 className="font-medium">开票申请</h3><ConsoleQuery query={invoices}>{value => <>
+    <div id="invoice-applications" className="scroll-mt-20"><h3 className="font-medium">开票申请</h3><ConsoleQuery query={invoices} label="开票申请记录">{value => <>
       <ul className="mt-4 divide-y border-y">{value.invoices.map(invoice => <InvoiceRecord key={invoice.id} merchantId={merchantId} invoice={invoice} canOperate={role !== "member" && session.data?.enabled === true} canReconcile={role === "admin" && session.data?.canReconcile === true} />)}</ul>
       {!value.invoices.length && <p className="py-6 text-sm text-muted-foreground">暂无客户开票申请。</p>}
-      <ConsolePagination page={page} hasNext={value.hasNext} change={setPage} />
+      <ConsolePagination page={page} hasNext={value.hasNext} busy={invoices.isFetching} label="开票申请分页" change={setPage} />
     </>}</ConsoleQuery></div>
     {session.data?.platformFeesConfigured && <MerchantFeeInvoices merchantId={merchantId} admin={role === "admin"} />}
   </section>;
@@ -241,8 +248,8 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
     {!profile && session.providerKind !== "platform" && session.providerKind !== "fa-piao" && <p className="text-sm text-muted-foreground">本商户开票档案尚未配置。请联系平台管理员核对商户开票服务。</p>}
     {profile && <>
       {canAuthorize && !session.canRequest && (session.providerKind === "fa-piao" || !profile.authorized) && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3 rounded-md border border-primary/30 bg-primary/5 p-3">
-        <Button onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
-        <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
+        <Button onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs} type="button">{check.isPending ? "核验中…" : "核验开票授权"}</Button>
+        <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending} type="button">{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
       </div>}
       {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
       <dl className="grid gap-4 text-sm sm:grid-cols-2">
@@ -270,8 +277,8 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       {canStartFaceAuth && !session.faceRecheckMs && <div className="space-y-3 rounded-md bg-muted/40 p-4">
         <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
         <div className="flex flex-wrap gap-3">
-          <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending || checkFaceAuth.isPending}>{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
-          {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status === "EXPIRED"}>{checkFaceAuth.isPending ? "正在核验…" : faceAuth.status === "AUTHORIZED" ? "刷新平台授权" : "刷新人脸核验状态"}</Button>}
+          <Button variant="outline" onClick={beginFaceAuth} disabled={startFaceAuth.isPending || checkFaceAuth.isPending} type="button">{startFaceAuth.isPending ? "正在生成…" : "生成人脸核验二维码"}</Button>
+          {faceAuth && <Button variant="outline" onClick={refreshFaceAuth} disabled={checkFaceAuth.isPending || faceAuth.status === "EXPIRED"} type="button">{checkFaceAuth.isPending ? "正在核验…" : faceAuth.status === "AUTHORIZED" ? "刷新平台授权" : "刷新人脸核验状态"}</Button>}
         </div>
         {faceAuth && <div className="flex flex-wrap items-start gap-4">
           {faceAuth.status === "PENDING" && <TaxQrCode image={faceAuth.qrImage} label="税务 APP 人脸核验二维码" />}
@@ -282,7 +289,7 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       </div>}
     </>}
     {check.isError && !session.canRequest && !session.faceVerifiedAt && <p role="alert" className="text-sm text-destructive">{failureMessage(check.error)}</p>}
-    {check.isSuccess && check.data.billingPersonIds.length > 0 && !session.profile?.billingPersonId && <p role="status" className="text-sm">Billing agents were loaded. Select one in the merchant invoice profile.</p>}
+    {check.isSuccess && check.data.billingPersonIds.length > 0 && !session.profile?.billingPersonId && <p role="status" className="text-sm">已读取可开票人员，请在商户开票资料中选择一位。</p>}
     {invite.isError && <p role="alert" className="text-sm text-destructive">{failureMessage(invite.error)}</p>}
   </div>;
 }
@@ -464,10 +471,10 @@ function InvoiceRecord({ merchantId, invoice, canOperate, canReconcile }: { merc
       ? "该订单已达到 5 次申请上限，请联系管理员核查失败原因。"
       : "本次申请已确认失败。若该订单没有更新的申请，可保留原购方类型、抬头、税号和邮箱，使用同一订单号重新提交；税目等开票配置请联系管理员修正。"}</p>}
     <div className="flex flex-wrap gap-3">
-      {canOperate && issued && <Button onClick={readFiles} disabled={busy} aria-busy={files.isPending}>
+      {canOperate && issued && <Button onClick={readFiles} disabled={busy} aria-busy={files.isPending} type="button">
         <Download aria-hidden />{files.isPending ? "正在获取发票…" : "下载发票 PDF"}
       </Button>}
-      {canOperate && !["FAILED", "REVERSED"].includes(invoice.status) && <Button variant="outline" onClick={refreshInvoice} disabled={busy}>
+      {canOperate && !["FAILED", "REVERSED"].includes(invoice.status) && <Button variant="outline" onClick={refreshInvoice} disabled={busy} type="button">
         <RefreshCw aria-hidden />{refresh.isPending ? "正在查询…" : "刷新开票状态"}
       </Button>}
     </div>
@@ -508,7 +515,7 @@ function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId:
   }
   function retryOriginal() { retry.mutate(); }
   return <div className="space-y-3 text-sm">
-    {!review.data && <Button variant="outline" disabled={review.isPending || retry.isPending} onClick={checkOriginal}>
+    {!review.data && <Button variant="outline" disabled={review.isPending || retry.isPending} onClick={checkOriginal} type="button">
       {review.isPending ? "正在核对…" : "核对未出票记录"}
     </Button>}
     {review.data && <>
@@ -519,7 +526,7 @@ function UnissuedInvoice({ merchantId, invoiceId, applicationNo }: { merchantId:
       <label className="flex items-start gap-2"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={retry.isPending} />
         已确认原申请未出票，本笔交易可以开票，购方资料、纳税人性质及适用税率准确。
       </label>
-      <Button disabled={!confirmed || reference.trim().length < 6 || retry.isPending} onClick={retryOriginal}>
+      <Button disabled={!confirmed || reference.trim().length < 6 || retry.isPending} onClick={retryOriginal} type="button">
         {retry.isPending ? "正在重新申请…" : "沿用原流水重新申请开票"}
       </Button>
     </>}

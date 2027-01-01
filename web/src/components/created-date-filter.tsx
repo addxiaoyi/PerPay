@@ -251,7 +251,7 @@ function CreatedDateDialogFilter({
         </SelectContent>
       </Select>
       {selected === "custom" && (
-        <Button variant="ghost" size="sm" onClick={custom}>
+        <Button variant="ghost" size="sm" onClick={custom} type="button">
           修改日期
         </Button>
       )}

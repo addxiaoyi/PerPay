@@ -130,7 +130,7 @@ export default function Orders() {
               </SelectContent>
             </Select>
             {(payment || checkout) && (
-              <Button variant="ghost" onClick={clearFilters}>
+              <Button variant="ghost" onClick={clearFilters} type="button">
                 清除筛选
               </Button>
             )}
@@ -319,7 +319,7 @@ function OrderPage({
                           ? pagination.previous
                           : onClearFilters
                       }
-                    >
+                     type="button">
                       {pagination.page > 1
                         ? pagination.previousLabel === "返回首页"
                           ? "返回首页"
