@@ -237,6 +237,11 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
     {!profile && session.providerKind === "fa-piao" && <p className="text-sm text-muted-foreground">此商户的客户开票配置尚未保存。请由商户负责人展开下方“商户开票配置”，填写开票项目名称、税收分类编码和税率并保存。系统会自动关联平台统一销方，商户无需填写自己的销方主体、税号或开票员，也无需管理员逐户关联。</p>}
     {!profile && session.providerKind !== "platform" && session.providerKind !== "fa-piao" && <p className="text-sm text-muted-foreground">本商户开票档案尚未配置。请联系平台管理员核对商户开票服务。</p>}
     {profile && <>
+      {canAuthorize && !session.canRequest && (session.providerKind === "fa-piao" || !profile.authorized) && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3 rounded-md border border-primary/30 bg-primary/5 p-3">
+        <Button onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
+        <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
+      </div>}
+      {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
       <dl className="grid gap-4 text-sm sm:grid-cols-2">
         <div><dt className="text-muted-foreground">销方名称</dt><dd className="mt-1 break-all font-medium">{profile.sellerName}</dd></div>
         <div><dt className="text-muted-foreground">销方税号</dt><dd className="mt-1 break-all">{profile.sellerTaxId}</dd></div>
@@ -259,11 +264,6 @@ function InvoiceReadiness({ merchantId, session, role, onBillingPeople }: { merc
       needsLogin={needsLogin} loginSession={loginSession} onFaceRequired={setLoginRequiresFace}
     />}
     {profile && <>
-      {canAuthorize && !session.canRequest && !profile.authorized && (session.enabled || session.providerKind === "fa-piao") && session.providerConfigured && <div className="flex flex-wrap gap-3">
-        <Button variant="outline" onClick={checkAuthorization} disabled={check.isPending || !!session.taxLogin?.retryAfterMs}>{check.isPending ? "核验中…" : "核验开票授权"}</Button>
-        <Button variant="outline" onClick={requestAuthorization} disabled={invite.isPending}>{invite.isPending ? "加载中…" : platformManaged ? "打开授权中心" : "获取微信授权"}</Button>
-      </div>}
-      {canAuthorize && invite.data && <a className="inline-flex min-h-8 items-center text-sm underline underline-offset-4" href={invite.data} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{platformManaged ? "前往平台授权" : "完成微信授权"}</a>}
       {canStartFaceAuth && !session.faceRecheckMs && <div className="space-y-3 rounded-md bg-muted/40 p-4">
         <p className="text-sm leading-6">需要人脸核验时，请开票员用税务 APP 扫码，核验期间保持本页打开。</p>
         <div className="flex flex-wrap gap-3">

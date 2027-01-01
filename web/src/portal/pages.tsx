@@ -35,7 +35,13 @@ export function PortalOperationPage({ section }: { section: string }) {
   return <Card><CardContent className="space-y-6">
     {section === "topups" && <MerchantTopups merchantId={merchantId} />}
     {section === "collect" && <MerchantConsoleCreateOrder merchantId={merchantId} enabled={enabled} availableChannels={collectionChannels} />}
-    {section === "invoices" && <MerchantConsoleInvoices merchantId={merchantId} role={role} />}
+    {section === "invoices" && <>
+      {admin && <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
+        <h2 className="font-semibold">开票授权核验</h2>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">当前商户：{selected.name}。下方客户开票卡片提供“核验开票授权”入口，可查询平台状态并更新核验结果，不会提交发票或扣款。</p>
+      </div>}
+      <MerchantConsoleInvoices merchantId={merchantId} role={role} />
+    </>}
     {section === "refunds" && <><MerchantConsoleRefunds merchantId={merchantId} administration={admin} requests={!admin} /><h3 className="font-medium">历史退款</h3><PortalRecordsPage kind="refunds" scoped onlySource="main_site" /></>}
     {section === "settlements" && <MerchantConsoleSettlements merchantId={merchantId} role={role} requests={!admin} />}
     {section === "fee" && <MerchantConsoleFee merchantId={merchantId} role={role} />}

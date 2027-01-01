@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { NavLink, Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { Activity, ArrowLeftRight, Bell, BookOpen, ClipboardList, CreditCard, FileText, Globe, KeyRound, LayoutDashboard, ListChecks, RefreshCw, Settings2, ShieldCheck, Store, Users, WalletCards } from "lucide-react";
+import { Activity, ArrowLeftRight, Bell, BookOpen, ClipboardList, CreditCard, FileCheck2, FileText, Globe, KeyRound, LayoutDashboard, ListChecks, RefreshCw, Settings2, ShieldCheck, Store, Users, WalletCards } from "lucide-react";
 import { MerchantConsoleError } from "@/api/merchant-console";
 import { ConsoleQuery } from "@/components/merchant-console-state";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ const merchantLinks = [
 ] as const;
 const adminLinks = [
   ["/docs", "功能文档", BookOpen],
-  ["/", "总览", LayoutDashboard], ["/merchants", "商户管理", Store], ["/orders", "全部订单", ClipboardList], ["/tasks", "全局待处理", ListChecks],
+  ["/", "总览", LayoutDashboard], ["/merchants", "商户管理", Store], ["/invoices", "开票核验", FileCheck2], ["/orders", "全部订单", ClipboardList], ["/tasks", "全局待处理", ListChecks],
   ["/ledger", "余额账本", WalletCards], ["/notifications", "全部通知", Bell], ["/refunds", "退款审批", ArrowLeftRight], ["/settlements", "提现审批", CreditCard],
 ] as const;
 
@@ -63,7 +63,7 @@ function PortalLayout({ context, route, refresh }: { context: PortalContextValue
       </SidebarMenu></SidebarFooter>
     </Sidebar>
     <SidebarInset className="min-w-0"><header className="flex min-h-14 flex-wrap items-center gap-2 border-b px-4 md:px-6"><SidebarTrigger /><span className="mx-2 h-4 border-l" /><Globe className="size-4 shrink-0" />
-      {mode === "merchant" && merchants.length > 1 ? <Select value={selected.merchantId} onValueChange={selectMerchant}><SelectTrigger aria-label="当前商户" className="max-w-48 border-0 shadow-none"><SelectValue>{selected.name}</SelectValue></SelectTrigger><SelectContent>{merchants.map(merchant => <SelectItem key={merchant.merchantId} value={merchant.merchantId}>{merchant.name}</SelectItem>)}</SelectContent></Select> : <span className="max-w-40 truncate text-sm">{mode === "admin" ? "全部商户" : selected.name}</span>}
+      {(mode === "merchant" || mode === "admin" && route === "/invoices") && merchants.length > 1 ? <Select value={selected.merchantId} onValueChange={selectMerchant}><SelectTrigger aria-label="当前商户" className="max-w-48 border-0 shadow-none"><SelectValue>{selected.name}</SelectValue></SelectTrigger><SelectContent>{merchants.map(merchant => <SelectItem key={merchant.merchantId} value={merchant.merchantId}>{merchant.name}</SelectItem>)}</SelectContent></Select> : <span className="max-w-40 truncate text-sm">{mode === "admin" ? "全部商户" : selected.name}</span>}
       <span className="text-muted-foreground">/</span><span className="min-w-0 truncate text-sm">{detail ? `${selected.name} · ${title}` : title}</span>
       <div className="ml-auto flex items-center gap-1"><Button variant="ghost" size="icon" aria-label="刷新权限与记录" onClick={refresh}><RefreshCw className="size-4" /></Button><ThemeControl /></div></header>
       <div id="portal-content" className="min-w-0 space-y-6 p-4 md:p-6"><h1 className="sr-only">{title}</h1>{!enabled && <p role="status" className="rounded-lg border p-4 text-sm">支付服务正在维护，仍可查看历史记录。</p>}

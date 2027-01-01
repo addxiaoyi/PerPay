@@ -18,6 +18,7 @@ export function portalRoutes() {
     <Route path="docs" lazy={async () => ({ Component: (await import("./wiki-page")).PortalWiki })} />
     {admin ? <>
       <Route path="merchants" lazy={async () => ({ Component: (await import("./pages")).PortalMerchantsPage })} />
+      <Route path="invoices" lazy={async () => { const { PortalOperationPage } = await import("./pages"); return { Component: () => <PortalOperationPage section="invoices" /> }; }} />
       <Route path="system" lazy={async () => ({ Component: (await import("./pages")).PortalSystemPage })} />
       <Route path="refunds" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="refunds" /> }; }} />
       <Route path="settlements" lazy={async () => { const { PortalRecordsPage } = await import("./records"); return { Component: () => <PortalRecordsPage kind="settlements" /> }; }} />
